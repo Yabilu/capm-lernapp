@@ -31,10 +31,8 @@ jobs:
             exit 1
           fi
 
-      - name: Setup Pages (auto-enable GitHub Pages if not enabled yet)
+      - name: Setup Pages
         uses: actions/configure-pages@v5
-        with:
-          enablement: true
 
       - name: Upload static frontend artifact (app/static only)
         uses: actions/upload-pages-artifact@v3
