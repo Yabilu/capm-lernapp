@@ -1,0 +1,262 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#1f4e78" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="CAPM App" />
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="icon" type="image/svg+xml" href="./icon.svg" />
+  <link rel="apple-touch-icon" href="./icon.svg" />
+  <title>CAPM Master Lern-App</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-badge">CAPM</span>
+      <div>
+        <h1>CAPM Master Lern-App</h1>
+        <p class="subtitle" id="headerSubtitle">840 Fragen · PMI-Faktencheck · Offline-PWA &amp; Google Sheets Sync</p>
+      </div>
+    </div>
+    <nav class="tabs" id="mainTabs">
+      <button class="tab active" data-tab="quiz">Quiz &amp; Lernen</button>
+      <button class="tab" data-tab="review">
+        Strittige Fragen <span class="pill pill-warn" id="reviewCountBadge">0</span>
+      </button>
+      <button class="tab" data-tab="exam">Prüfungssimulation</button>
+      <button class="tab" data-tab="cheatsheet">Dashboard &amp; Spickzettel</button>
+    </nav>
+    <div class="topbar-actions">
+      <span class="pill pill-sub sync-badge" id="syncStatusPill" title="Aktueller Sync-Status">Verbinde...</span>
+      <button class="btn btn-ghost" id="btnSyncNow" title="Jetzt synchronisieren">🔄 Sync</button>
+      <button class="btn btn-ghost" id="btnOpenSettings" title="Google Sheets Sync-Einstellungen">⚙️</button>
+      <button class="btn btn-ghost" id="btnTheme" title="Hell/Dunkel wechseln">🌓</button>
+    </div>
+  </header>
+
+  <main class="container">
+    <section id="setupBanner" class="card hidden">
+      <h2>☁️ Mit deinem privaten Google Sheet verbinden</h2>
+      <p class="muted">
+        Diese App enthält <b>keine gespeicherten Fragen</b> im öffentlichen GitHub-Repository.
+        Verbinde sie einmalig mit deiner persönlichen <b>Google Apps Script Web-App URL</b> und deinem <b>SYNC_TOKEN</b>.
+        Danach werden alle 840 Fragen, deine 42 PMI-Recherchen und dein Fortschritt lokal im Browser zwischengespeichert
+        (auch <b>offline im Zug/Flugzeug</b> nutzbar) und automatisch mit deinem Google Sheet synchronisiert.
+      </p>
+      <button class="btn btn-primary" id="btnSetupOpenModal">⚙️ Sync-Einstellungen öffnen</button>
+    </section>
+
+    <section id="tab-quiz" class="tab-panel active">
+      <div class="filter-bar card">
+        <div class="filter-group">
+          <label for="filterDomain">Domäne</label>
+          <select id="filterDomain">
+            <option value="ALL">Alle 4 Domänen</option>
+            <option value="Fundamentals & Core Concepts">Fundamentals &amp; Core Concepts (36%)</option>
+            <option value="Business Analysis Frameworks">Business Analysis Frameworks (27%)</option>
+            <option value="Agile Frameworks">Agile Frameworks (20%)</option>
+            <option value="Predictive Methodologies">Predictive Methodologies (17%)</option>
+          </select>
+        </div>
+        <div class="filter-group">
+          <label for="filterSource">Quelle</label>
+          <select id="filterSource">
+            <option value="ALL">Alle Quellen</option>
+            <option value="online">Online &amp; Lückenfüller (115)</option>
+            <option value="video">YouTube-Playlist (725)</option>
+          </select>
+        </div>
+        <div class="filter-group">
+          <label for="filterStatus">Lernstatus / Filter</label>
+          <select id="filterStatus">
+            <option value="ALL">Alle Fragen</option>
+            <option value="OPEN">Nur Offen</option>
+            <option value="WRONG_UNSURE">Falsch &amp; Unsicher (Drill)</option>
+            <option value="SAFE">Nur Sicher</option>
+            <option value="DISPUTED">Nur strittige / markierte Fragen</option>
+            <option value="OVERRIDDEN">Mit eigener Antwort</option>
+          </select>
+        </div>
+        <div class="filter-group">
+          <label for="filterSearch">Suche</label>
+          <input type="text" id="filterSearch" placeholder="z. B. EVM, RTM, Scrum, VID-009..." />
+        </div>
+        <div class="filter-actions">
+          <button class="btn btn-secondary" id="btnShuffle" title="Reihenfolge mischen">🔀 Mischen</button>
+        </div>
+      </div>
+
+      <div class="quiz-progress-row">
+        <span id="quizCounter">Frage 0 von 0</span>
+        <div class="progress-track"><div class="progress-fill" id="quizProgressFill"></div></div>
+        <span class="shortcuts-hint">Tasten: <b>A–D</b> / <b>1–4</b> · <b>←/→</b> · <b>F</b> markieren</span>
+      </div>
+
+      <article class="card question-card" id="quizCard"></article>
+    </section>
+
+    <section id="tab-review" class="tab-panel">
+      <div class="card review-header">
+        <div>
+          <h2>Review-Modus: Strittige &amp; markierte Fragen</h2>
+          <p class="muted">
+            Hier findest du alle <b>42 vorab markierten Video-Fragen</b> (inkl. tiefer PMI-Recherche &amp; Empfehlung)
+            sowie alle Fragen, die du selbst beim Lernen markiert hast. Lege für jede Frage fest, welche Antwort
+            für dich künftig als offiziell richtig gewertet wird.
+          </p>
+        </div>
+        <div class="review-header-actions">
+          <select id="reviewFilter">
+            <option value="UNRESOLVED">Noch offen / nicht entschieden</option>
+            <option value="ALL">Alle strittigen &amp; markierten</option>
+            <option value="VIDEO_FALSCH">Nur Video objektiv falsch</option>
+            <option value="OPTION_BESSER">Nur bessere PMI-Option</option>
+            <option value="USER_FLAGGED">Nur selbst markierte</option>
+            <option value="RESOLVED">Bereits entschieden</option>
+          </select>
+          <button class="btn btn-secondary" id="btnExportFlagged">📄 Für Coach exportieren</button>
+        </div>
+      </div>
+
+      <div class="review-layout">
+        <aside class="card review-list" id="reviewList"></aside>
+        <div class="card review-detail" id="reviewDetail"></div>
+      </div>
+    </section>
+
+    <section id="tab-exam" class="tab-panel">
+      <div class="card" id="examSetup">
+        <h2>CAPM-Prüfungssimulation (nach offiziellem PMI-ECO gewichtet)</h2>
+        <p class="muted">
+          Die Fragen werden exakt nach der echten CAPM-Prüfungsgewichtung zusammengestellt:
+          <b>36 % Fundamentals</b> · <b>27 % Business Analysis</b> · <b>20 % Agile</b> · <b>17 % Predictive</b>.
+          Deine bestätigten eigenen Antworten für strittige Fragen werden dabei automatisch berücksichtigt.
+        </p>
+        <div class="exam-presets">
+          <button class="exam-preset-card" data-count="30" data-minutes="36">
+            <span class="preset-title">Mini-Simulation</span>
+            <span class="preset-meta">30 Fragen · 36 Minuten</span>
+            <span class="preset-desc">Schneller Formcheck über alle 4 Domänen</span>
+          </button>
+          <button class="exam-preset-card" data-count="75" data-minutes="90">
+            <span class="preset-title">Halbe Prüfung</span>
+            <span class="preset-meta">75 Fragen · 90 Minuten</span>
+            <span class="preset-desc">Entspricht exakt Abschnitt 1 bis zur 10-Min.-Pause</span>
+          </button>
+          <button class="exam-preset-card" data-count="150" data-minutes="180">
+            <span class="preset-title">Vollständige CAPM-Simulation</span>
+            <span class="preset-meta">150 Fragen · 180 Minuten</span>
+            <span class="preset-desc">Echtes Prüfungsformat inkl. Domänen-Auswertung</span>
+          </button>
+        </div>
+      </div>
+
+      <div id="examActive" class="hidden">
+        <div class="card exam-topbar">
+          <div>
+            <strong id="examTitle">Simulation</strong>
+            <span class="muted" id="examProgressText"></span>
+          </div>
+          <div class="exam-timer" id="examTimer">00:00</div>
+          <button class="btn btn-danger" id="btnFinishExam">Prüfung abgeben &amp; auswerten</button>
+        </div>
+        <div class="exam-grid-layout">
+          <div class="card" id="examQuestionBox"></div>
+          <aside class="card exam-nav-panel">
+            <h3>Fragen-Navigator</h3>
+            <div class="exam-nav-grid" id="examNavGrid"></div>
+          </aside>
+        </div>
+      </div>
+
+      <div id="examResults" class="card hidden"></div>
+    </section>
+
+    <section id="tab-cheatsheet" class="tab-panel">
+      <div class="stats-grid" id="dashboardStats"></div>
+
+      <div class="card">
+        <h3>Domänen-Readiness (Soll vs. Dein Lernstand)</h3>
+        <div id="domainReadiness"></div>
+      </div>
+
+      <div class="card">
+        <div class="section-head">
+          <h3>23 CAPM-Pflichtformeln &amp; Spickzettel</h3>
+          <input type="text" id="formulaSearch" placeholder="Formel suchen (z. B. CPI, PERT, Float)..." />
+        </div>
+        <div class="table-wrap">
+          <table class="data-table" id="formulaTable">
+            <thead>
+              <tr>
+                <th>Kategorie</th>
+                <th>Kennzahl</th>
+                <th>Formel</th>
+                <th>Prüfungsregel</th>
+                <th>Beispiel</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="section-head">
+          <h3>Coursera Google-vs.-PMI Begriffsfallen</h3>
+          <input type="text" id="courseraSearch" placeholder="Filtern (z. B. Scrum, Gold Plating, WBS)..." />
+        </div>
+        <div class="table-wrap">
+          <table class="data-table" id="courseraTable">
+            <thead>
+              <tr>
+                <th>Quelldatei</th>
+                <th>Domäne</th>
+                <th>Relevanz</th>
+                <th>Kernaussage</th>
+                <th>PMI-vs.-Google-Hinweis</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <div id="syncModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="syncModalTitle">
+    <div class="modal-card">
+      <div class="section-head">
+        <h3 id="syncModalTitle">⚙️ Google Sheets Sync-Einstellungen</h3>
+        <button class="btn btn-ghost" id="btnCloseModal" aria-label="Schließen">✕</button>
+      </div>
+      <p class="muted" style="margin-top:0;font-size:0.86rem">
+        Deine URL und dein <code>SYNC_TOKEN</code> werden ausschließlich lokal auf diesem Gerät gespeichert (niemals im GitHub-Repo).
+      </p>
+      <div class="modal-form">
+        <div class="filter-group">
+          <label for="inputScriptUrl">Google Apps Script Web-App URL</label>
+          <input type="url" id="inputScriptUrl" placeholder="https://script.google.com/macros/s/.../exec" autocomplete="off" />
+        </div>
+        <div class="filter-group">
+          <label for="inputSyncToken">Persönliches SYNC_TOKEN</label>
+          <input type="password" id="inputSyncToken" placeholder="Dein geheimes Sync-Token" autocomplete="off" />
+        </div>
+        <div class="sync-meta-box" id="syncMetaBox"></div>
+        <div class="override-buttons">
+          <button class="btn btn-primary" id="btnSaveSyncConfig">💾 Speichern &amp; synchronisieren</button>
+          <button class="btn btn-secondary" id="btnModalSyncNow">🔄 Jetzt synchronisieren</button>
+          <button class="btn btn-ghost" id="btnClearLocalCache">🗑 Lokalen Cache leeren</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+  <script src="./app.js"></script>
+</body>
+</html>

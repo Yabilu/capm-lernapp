@@ -1,0 +1,7 @@
+yt-dlp
+youtube-transcript-api
+openpyxl
+pypdf
+python-docx
+python-pptx
+pandas
