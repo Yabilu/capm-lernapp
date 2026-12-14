@@ -1,0 +1,22 @@
+# STRIKT: Keine Fragen, Transkripte, Coursera-Unterlagen, Excel-Dateien oder Fortschrittsdaten ins Git-Repo!
+data/
+output/
+input_coursera/
+Neuer Ordner/
+PROGRESS.md
+.venv/
+__pycache__/
+*.pyc
+*.pyo
+*.xlsx
+*.pdf
+*.docx
+*.pptx
+*.gdoc
+*.gsheet
+*.gslides
+.env
+.env.*
+*.log
+.DS_Store
+Thumbs.db
