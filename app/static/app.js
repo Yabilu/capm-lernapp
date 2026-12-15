@@ -42,7 +42,22 @@ function esc(str) {
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+function safeHttpUrl(rawUrl) {
+  const s = String(rawUrl ?? "").trim();
+  if (!s) return null;
+  try {
+    const parsed = new URL(s);
+    if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+      return parsed.href;
+    }
+  } catch (_) {
+    return null;
+  }
+  return null;
 }
 
 function showToast(msg, duration = 2600) {
@@ -218,9 +233,19 @@ async function syncFromGoogleSheets(silent = false) {
   STATE.syncing = true;
   updateSyncPill();
   try {
-    const sep = cfg.url.includes("?") ? "&" : "?";
-    const res = await fetch(`${cfg.url}${sep}token=${encodeURIComponent(cfg.token)}`);
-    const data = await res.json();
+    let res = await fetch(cfg.url, {
+      method: "POST",
+      body: JSON.stringify({ action: "read", token: cfg.token }),
+    });
+    let data = await res.json();
+    if (
+      (data && data.ok && !Array.isArray(data.questions)) ||
+      (data && !data.ok && /unknown action/i.test(String(data.error || "")))
+    ) {
+      const sep = cfg.url.includes("?") ? "&" : "?";
+      res = await fetch(`${cfg.url}${sep}token=${encodeURIComponent(cfg.token)}`);
+      data = await res.json();
+    }
     if (!data.ok) throw new Error(data.error || "Konnte Google Sheet nicht laden");
 
     STATE.questions = data.questions || [];
@@ -650,7 +675,7 @@ function renderQuizCard() {
       : `<span class="pill pill-ok">✓ PMI-OK</span>`;
 
   const overrideBadge = q.progress.user_override_answer
-    ? `<span class="pill pill-domain">★ Eigene Antwort: ${q.progress.user_override_answer}</span>`
+    ? `<span class="pill pill-domain">★ Eigene Antwort: ${esc(q.progress.user_override_answer)}</span>`
     : "";
 
   const userFlagBadge = q.progress.user_flagged
@@ -681,7 +706,7 @@ function renderQuizCard() {
         }
         ${
           q.progress.user_override_answer
-            ? ` <b>Deine bestätigte Antwort (${q.progress.user_override_answer}) ist aktiv.</b>`
+            ? ` <b>Deine bestätigte Antwort (${esc(q.progress.user_override_answer)}) ist aktiv.</b>`
             : " Nach dem Antworten siehst du die PMI-Recherchehilfe und kannst deine eigene richtige Antwort festlegen."
         }
       </div>
@@ -712,8 +737,8 @@ function renderQuizCard() {
       <div class="feedback-box">
         <div class="alert-banner ${isRight ? "alert-info" : "alert-danger"}">
           <strong>${isRight ? "✅ Richtig!" : "❌ Leider falsch."}</strong>
-          Gewertete Antwort: <b>${effective}</b>
-          ${q.progress.user_override_answer ? ` (deine eigene Festlegung; Standard war ${q.default_answer})` : ""}
+          Gewertete Antwort: <b>${esc(effective)}</b>
+          ${q.progress.user_override_answer ? ` (deine eigene Festlegung; Standard war ${esc(q.default_answer)})` : ""}
         </div>
 
         <div class="kernregel">💡 Kernregel (DE): ${esc(q.kernregel_de)}</div>
@@ -757,7 +782,7 @@ function renderQuizCard() {
               .join("")}
             ${
               research
-                ? `<button class="btn btn-success" data-override="${research.best_exam_pick}">✓ PMI-Empfehlung (${research.best_exam_pick})</button>`
+                ? `<button class="btn btn-success" data-override="${esc(research.best_exam_pick)}">✓ PMI-Empfehlung (${esc(research.best_exam_pick)})</button>`
                 : ""
             }
             ${
@@ -774,7 +799,7 @@ function renderQuizCard() {
 
         <div class="muted" style="font-size:0.82rem">
           Quelle: ${esc(q.video_title)}
-          ${q.quelle_url ? ` · <a href="${esc(q.quelle_url)}" target="_blank" rel="noopener">Link öffnen ↗</a>` : ""}
+          ${safeHttpUrl(q.quelle_url) ? ` · <a href="${esc(safeHttpUrl(q.quelle_url))}" target="_blank" rel="noopener">Link öffnen ↗</a>` : ""}
           ${q.asr_korrekturen?.length ? ` · ASR-Korrekturen: ${esc(q.asr_korrekturen.join(", "))}` : ""}
         </div>
       </div>
@@ -892,12 +917,12 @@ function renderReviewTab() {
     .map((q) => {
       const active = q.id === STATE.reviewSelectedId ? "active" : "";
       const done = q.progress.user_override_resolved
-        ? `<span class="pill pill-ok">✓ ${q.progress.user_override_answer || q.default_answer}</span>`
+        ? `<span class="pill pill-ok">✓ ${esc(q.progress.user_override_answer || q.default_answer)}</span>`
         : q.faktencheck_status === "Wahrscheinlich_Falsch"
         ? `<span class="pill pill-danger">Falsch</span>`
         : `<span class="pill pill-warn">Offen</span>`;
       return `
-        <div class="review-item ${active}" data-rid="${q.id}">
+        <div class="review-item ${active}" data-rid="${esc(q.id)}">
           <div class="review-item-head">
             <span>${esc(q.id)} · ${esc(q.pmi_research?.verdict || (q.progress.user_flagged ? "Selbst markiert" : q.faktencheck_status))}</span>
             ${done}
@@ -937,7 +962,7 @@ function renderReviewDetail(q) {
             : `<span class="pill pill-warn">Noch nicht entschieden</span>`
         }
       </div>
-      ${q.quelle_url ? `<a href="${esc(q.quelle_url)}" target="_blank" rel="noopener">Original-Video ↗</a>` : ""}
+      ${safeHttpUrl(q.quelle_url) ? `<a href="${esc(safeHttpUrl(q.quelle_url))}" target="_blank" rel="noopener">Original-Video ↗</a>` : ""}
     </div>
 
     <div class="q-text">${esc(q.question_en)}</div>
@@ -990,10 +1015,10 @@ function renderReviewDetail(q) {
       <div class="override-buttons">
         ${
           r
-            ? `<button class="btn btn-success" data-decide="${r.best_exam_pick}">✓ PMI-Empfehlung (${r.best_exam_pick}) übernehmen</button>`
+            ? `<button class="btn btn-success" data-decide="${esc(r.best_exam_pick)}">✓ PMI-Empfehlung (${esc(r.best_exam_pick)}) übernehmen</button>`
             : ""
         }
-        <button class="btn btn-secondary" data-decide="${q.default_answer}">Video-Antwort (${q.default_answer}) beibehalten</button>
+        <button class="btn btn-secondary" data-decide="${esc(q.default_answer)}">Video-Antwort (${esc(q.default_answer)}) beibehalten</button>
         ${["A", "B", "C", "D"]
           .map((l) => `<button class="btn btn-ghost" data-decide="${l}">Option ${l}</button>`)
           .join("")}
