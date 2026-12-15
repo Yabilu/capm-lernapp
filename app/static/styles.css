@@ -113,6 +113,7 @@ html, body {
   margin-bottom: 16px;
   min-width: 0;
 }
+.question-card { overflow-anchor: none; }
 
 .filter-bar {
   display: grid;

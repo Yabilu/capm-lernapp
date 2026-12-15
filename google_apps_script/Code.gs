@@ -150,6 +150,12 @@ function readAllDataResponse_() {
       faktencheck_korrektur: String(r.Faktencheck_Korrektur || ''),
       faktencheck_begruendung: String(r.Faktencheck_Begruendung || ''),
       explanation_en: String(r.Erklaerung_EN || ''),
+      question_de: String(r.frage_de || ''),
+      option_a_de: String(r.option_a_de || ''),
+      option_b_de: String(r.option_b_de || ''),
+      option_c_de: String(r.option_c_de || ''),
+      option_d_de: String(r.option_d_de || ''),
+      explanation_de: String(r.erklaerung_de || ''),
       kernregel_de: String(r.Kernregel_DE || ''),
       asr_korrekturen: asrRaw ? asrRaw.split(';').map(s => s.trim()).filter(Boolean) : [],
       pmi_research: researchMap[id] || null,
@@ -180,6 +186,12 @@ function readAllDataResponse_() {
       faktencheck_korrektur: String(r.Faktencheck_Korrektur || ''),
       faktencheck_begruendung: String(r.Faktencheck_Begruendung || ''),
       explanation_en: String(r.Erklaerung_EN || ''),
+      question_de: String(r.frage_de || ''),
+      option_a_de: String(r.option_a_de || ''),
+      option_b_de: String(r.option_b_de || ''),
+      option_c_de: String(r.option_c_de || ''),
+      option_d_de: String(r.option_d_de || ''),
+      explanation_de: String(r.erklaerung_de || ''),
       kernregel_de: String(r.Kernregel_DE || ''),
       asr_korrekturen: [],
       pmi_research: null,
@@ -196,9 +208,11 @@ function readAllDataResponse_() {
   }));
 
   const formulas = readTable_(ss, SHEET_FORMULAS).map(r => ({
+    typ: String(r.Typ || 'Formel'),
+    domain: String(r.Domain || 'Alle'),
     kategorie: String(r.Kategorie || ''),
     kennzahl: String(r['Kennzahl / Begriff'] || ''),
-    formel: String(r.Formel || ''),
+    formel: String(r['Formel / Definition'] || r.Formel || ''),
     interpretation: String(r['Interpretation / Prüfungsregel'] || ''),
     beispiel: String(r.Kurzbeispiel || ''),
   }));
@@ -214,7 +228,6 @@ function readAllDataResponse_() {
   });
 }
 
-// deprecated: bitte POST { action: "read", token } verwenden
 function doGet(e) {
   try {
     const token = (e && e.parameter && e.parameter.token) || '';

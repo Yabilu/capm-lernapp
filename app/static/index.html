@@ -33,12 +33,14 @@
     <div class="topbar-actions">
       <span class="pill pill-sub sync-badge" id="syncStatusPill" title="Aktueller Sync-Status">Verbinde...</span>
       <button class="btn btn-ghost" id="btnSyncNow" title="Jetzt synchronisieren">🔄 Sync</button>
+      <button class="btn btn-ghost" id="btnLang" title="Sprache wechseln (EN/DE)">🌐 EN</button>
       <button class="btn btn-ghost" id="btnOpenSettings" title="Google Sheets Sync-Einstellungen">⚙️</button>
       <button class="btn btn-ghost" id="btnTheme" title="Hell/Dunkel wechseln">🌓</button>
     </div>
   </header>
 
   <main class="container">
+    <!-- SETUP BANNER (Static mode without configured URL/Token) -->
     <section id="setupBanner" class="card hidden">
       <h2>☁️ Mit deinem privaten Google Sheet verbinden</h2>
       <p class="muted">
@@ -50,6 +52,7 @@
       <button class="btn btn-primary" id="btnSetupOpenModal">⚙️ Sync-Einstellungen öffnen</button>
     </section>
 
+    <!-- TAB 1: QUIZ & LERNEN -->
     <section id="tab-quiz" class="tab-panel active">
       <div class="filter-bar card">
         <div class="filter-group">
@@ -82,6 +85,14 @@
           </select>
         </div>
         <div class="filter-group">
+          <label for="filterMode">Lernmodus</label>
+          <select id="filterMode">
+            <option value="ADAPTIVE">Adaptiv (Gewichtet)</option>
+            <option value="RANDOM">Zufällig alle</option>
+            <option value="NEW_ERRORS">Nur Neu / Fehler</option>
+          </select>
+        </div>
+        <div class="filter-group">
           <label for="filterSearch">Suche</label>
           <input type="text" id="filterSearch" placeholder="z. B. EVM, RTM, Scrum, VID-009..." />
         </div>
@@ -99,6 +110,7 @@
       <article class="card question-card" id="quizCard"></article>
     </section>
 
+    <!-- TAB 2: STRITTIGE FRAGEN REVIEW -->
     <section id="tab-review" class="tab-panel">
       <div class="card review-header">
         <div>
@@ -128,6 +140,7 @@
       </div>
     </section>
 
+    <!-- TAB 3: PRÜFUNGSSIMULATION -->
     <section id="tab-exam" class="tab-panel">
       <div class="card" id="examSetup">
         <h2>CAPM-Prüfungssimulation (nach offiziellem PMI-ECO gewichtet)</h2>
@@ -176,6 +189,7 @@
       <div id="examResults" class="card hidden"></div>
     </section>
 
+    <!-- TAB 4: DASHBOARD & SPICKZETTEL -->
     <section id="tab-cheatsheet" class="tab-panel">
       <div class="stats-grid" id="dashboardStats"></div>
 
@@ -186,16 +200,32 @@
 
       <div class="card">
         <div class="section-head">
-          <h3>23 CAPM-Pflichtformeln &amp; Spickzettel</h3>
-          <input type="text" id="formulaSearch" placeholder="Formel suchen (z. B. CPI, PERT, Float)..." />
+          <h3>CAPM-Spickzettel: Formeln, Kernbegriffe &amp; Begriffsfallen</h3>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+            <select id="formulaTypeFilter" style="width:auto">
+              <option value="ALL">Alle Typen</option>
+              <option value="Formel">Formeln</option>
+              <option value="Begriff">Kernbegriffe</option>
+              <option value="Begriffsfallen">Begriffsfallen</option>
+            </select>
+            <select id="formulaDomainFilter" style="width:auto">
+              <option value="ALL">Alle Domänen</option>
+              <option value="Domain 1: Fundamentals">Domain 1: Fundamentals</option>
+              <option value="Domain 2: Predictive">Domain 2: Predictive</option>
+              <option value="Domain 3: Agile">Domain 3: Agile</option>
+              <option value="Domain 4: Business Analysis">Domain 4: Business Analysis</option>
+              <option value="Alle">Übergreifend (Alle)</option>
+            </select>
+            <input type="text" id="formulaSearch" placeholder="Suchen (z. B. CPI, PERT, WBS)..." />
+          </div>
         </div>
         <div class="table-wrap">
           <table class="data-table" id="formulaTable">
             <thead>
               <tr>
-                <th>Kategorie</th>
-                <th>Kennzahl</th>
-                <th>Formel</th>
+                <th>Typ / Domain</th>
+                <th>Kennzahl / Begriff</th>
+                <th>Formel / Definition</th>
                 <th>Prüfungsregel</th>
                 <th>Beispiel</th>
               </tr>
@@ -228,6 +258,7 @@
     </section>
   </main>
 
+  <!-- SYNC SETTINGS MODAL -->
   <div id="syncModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="syncModalTitle">
     <div class="modal-card">
       <div class="section-head">
