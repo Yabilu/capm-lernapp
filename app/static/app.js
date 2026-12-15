@@ -3,15 +3,18 @@
 const IS_LOCAL_HOST = ["localhost", "127.0.0.1"].includes(window.location.hostname);
 const STORAGE_KEYS = {
   THEME: "capm_theme",
+  LANG: "capm_lang",
   SCRIPT_URL: "capm_sheets_url",
   SYNC_TOKEN: "capm_sheets_token",
   CACHE_DATA: "capm_cached_bootstrap_v1",
   OFFLINE_QUEUE: "capm_offline_queue_v1",
   LAST_SYNC: "capm_last_sync_iso",
+  RECENT_SEEN: "capm_recent_seen_v1",
 };
 
 const STATE = {
   mode: IS_LOCAL_HOST ? "local" : "sheets",
+  lang: localStorage.getItem("capm_lang") || "EN",
   questions: [],
   videos: [],
   coursera: [],
@@ -60,6 +63,25 @@ function safeHttpUrl(rawUrl) {
   return null;
 }
 
+function loadRecentSeen() {
+  try {
+    const arr = JSON.parse(localStorage.getItem(STORAGE_KEYS.RECENT_SEEN) || "[]");
+    return Array.isArray(arr) ? arr : [];
+  } catch (_) {
+    return [];
+  }
+}
+
+function recordRecentSeen(qid) {
+  if (!qid) return;
+  try {
+    const list = loadRecentSeen().filter((id) => id !== qid);
+    list.push(qid);
+    while (list.length > 45) list.shift();
+    localStorage.setItem(STORAGE_KEYS.RECENT_SEEN, JSON.stringify(list));
+  } catch (_) {}
+}
+
 function showToast(msg, duration = 2600) {
   const el = $("#toast");
   el.textContent = msg;
@@ -77,10 +99,26 @@ function isDisputed(q) {
 }
 
 function getOptionText(q, letter) {
-  const map = { A: q.option_a, B: q.option_b, C: q.option_c, D: q.option_d };
-  return map[letter] || "";
+  const useDe = STATE.lang === "DE" && !q._showOriginalEn;
+  const deMap = { A: q.option_a_de, B: q.option_b_de, C: q.option_c_de, D: q.option_d_de };
+  const enMap = { A: q.option_a, B: q.option_b, C: q.option_c, D: q.option_d };
+  return (useDe && deMap[letter]) || enMap[letter] || "";
 }
 
+function getQuestionText(q) {
+  return (STATE.lang === "DE" && !q._showOriginalEn && q.question_de) || q.question_en || "";
+}
+
+function getExplanationText(q) {
+  return (STATE.lang === "DE" && !q._showOriginalEn && q.explanation_de) || q.explanation_en || "";
+}
+
+function updateLangButton() {
+  const btn = $("#btnLang");
+  if (btn) btn.textContent = STATE.lang === "DE" ? "🌐 DE" : "🌐 EN";
+}
+
+// ---------- STORAGE / OFFLINE QUEUE ----------
 function getSheetsConfig() {
   return {
     url: (localStorage.getItem(STORAGE_KEYS.SCRIPT_URL) || "").trim(),
@@ -112,7 +150,9 @@ function saveBootstrapCache() {
         cached_at: new Date().toISOString(),
       })
     );
-  } catch (_) {}
+  } catch (_) {
+    // Ignore quota errors
+  }
 }
 
 function loadBootstrapCache() {
@@ -222,6 +262,7 @@ async function syncFromGoogleSheets(silent = false) {
     return false;
   }
 
+  // First flush any pending local changes so nothing gets overwritten
   await flushOfflineQueue(true);
 
   if (!navigator.onLine) {
@@ -233,8 +274,12 @@ async function syncFromGoogleSheets(silent = false) {
   STATE.syncing = true;
   updateSyncPill();
   try {
+    const prevCurrentId =
+      silent && STATE.filtered.length > 0 ? STATE.filtered[STATE.quizIndex]?.id : null;
+
     let res = await fetch(cfg.url, {
       method: "POST",
+      headers: { "Content-Type": "text/plain;charset=utf-8" },
       body: JSON.stringify({ action: "read", token: cfg.token }),
     });
     let data = await res.json();
@@ -257,7 +302,7 @@ async function syncFromGoogleSheets(silent = false) {
     localStorage.setItem(STORAGE_KEYS.LAST_SYNC, data.synced_at || new Date().toISOString());
     $("#setupBanner").classList.add("hidden");
     updateReviewBadge();
-    applyQuizFilters();
+    applyQuizFilters(prevCurrentId);
     renderReviewTab();
     renderDashboardTab();
     if (!silent) showToast(`☁️ ${STATE.questions.length} Fragen aus Google Sheet synchronisiert!`);
@@ -290,6 +335,7 @@ async function saveProgress(q, patch) {
     return;
   }
 
+  // Sheets / PWA mode: instant local cache + offline queue + background sync
   const queue = loadOfflineQueue();
   queue[q.id] = { ...(queue[q.id] || {}), ...q.progress };
   saveOfflineQueue(queue);
@@ -310,11 +356,14 @@ function updateReviewBadge() {
   badge.className = unresolved > 0 ? "pill pill-warn" : "pill pill-ok";
 }
 
+// ---------- BOOTSTRAP ----------
 async function init() {
   if (localStorage.getItem(STORAGE_KEYS.THEME) === "dark") {
     document.body.classList.add("dark");
   }
+  updateLangButton();
 
+  // Register PWA Service Worker
   if ("serviceWorker" in navigator) {
     navigator.serviceWorker.register("./sw.js").catch(() => {});
   }
@@ -339,10 +388,12 @@ async function init() {
         return;
       }
     } catch (_) {
+      // Fallback to sheets mode if localhost without Python backend
       STATE.mode = "sheets";
     }
   }
 
+  // Serverless Google Sheets + Offline Cache mode
   STATE.mode = "sheets";
   const cached = loadBootstrapCache();
   if (cached && Array.isArray(cached.questions) && cached.questions.length) {
@@ -422,6 +473,7 @@ function buildCoachExportMarkdown() {
 }
 
 function bindEvents() {
+  // Tabs
   $$("#mainTabs .tab").forEach((btn) => {
     btn.addEventListener("click", () => {
       $$("#mainTabs .tab").forEach((b) => b.classList.remove("active"));
@@ -434,11 +486,21 @@ function bindEvents() {
     });
   });
 
+  // Theme & Language
   $("#btnTheme").addEventListener("click", () => {
     document.body.classList.toggle("dark");
     localStorage.setItem(STORAGE_KEYS.THEME, document.body.classList.contains("dark") ? "dark" : "light");
   });
+  $("#btnLang")?.addEventListener("click", () => {
+    STATE.lang = STATE.lang === "EN" ? "DE" : "EN";
+    localStorage.setItem(STORAGE_KEYS.LANG, STATE.lang);
+    updateLangButton();
+    renderQuizCard();
+    renderReviewTab();
+    showToast(`Sprache: ${STATE.lang === "DE" ? "Deutsch (mit EN-Fallback)" : "Englisch (Original)"}`);
+  });
 
+  // Sync button (Local Excel-Sync vs. Cloud Google Sheets Sync)
   $("#btnSyncNow").addEventListener("click", async () => {
     if (STATE.mode === "local") {
       showToast("Synchronisiere mit Master-Excel...");
@@ -455,6 +517,7 @@ function bindEvents() {
     await syncFromGoogleSheets(false);
   });
 
+  // Settings Modal
   $("#btnOpenSettings").addEventListener("click", openSyncModal);
   $("#btnSetupOpenModal").addEventListener("click", openSyncModal);
   $("#btnCloseModal").addEventListener("click", closeSyncModal);
@@ -489,16 +552,18 @@ function bindEvents() {
     updateSyncPill();
   });
 
+  // Auto-sync when coming back online
   window.addEventListener("online", () => {
     updateSyncPill();
     flushOfflineQueue(false);
   });
   window.addEventListener("offline", updateSyncPill);
 
-  ["#filterDomain", "#filterSource", "#filterStatus"].forEach((id) => {
-    $(id).addEventListener("change", applyQuizFilters);
+  // Quiz filters
+  ["#filterDomain", "#filterSource", "#filterStatus", "#filterMode"].forEach((id) => {
+    $(id)?.addEventListener("change", () => applyQuizFilters());
   });
-  $("#filterSearch").addEventListener("input", applyQuizFilters);
+  $("#filterSearch").addEventListener("input", () => applyQuizFilters());
   $("#btnShuffle").addEventListener("click", () => {
     for (let i = STATE.filtered.length - 1; i > 0; i--) {
       const j = Math.floor(Math.random() * (i + 1));
@@ -511,6 +576,7 @@ function bindEvents() {
     showToast("Fragen gemischt!");
   });
 
+  // Review filter & export
   $("#reviewFilter").addEventListener("change", renderReviewTab);
   $("#btnExportFlagged").addEventListener("click", async () => {
     if (STATE.mode === "local") {
@@ -529,6 +595,7 @@ function bindEvents() {
     showToast(`${count} Fragen als Markdown heruntergeladen!`);
   });
 
+  // Exam presets
   $$(".exam-preset-card").forEach((btn) => {
     btn.addEventListener("click", () => {
       if (!STATE.questions.length) {
@@ -540,9 +607,13 @@ function bindEvents() {
   });
   $("#btnFinishExam").addEventListener("click", finishExam);
 
+  // Cheatsheet searches
   $("#formulaSearch").addEventListener("input", renderFormulaTable);
+  $("#formulaTypeFilter")?.addEventListener("change", renderFormulaTable);
+  $("#formulaDomainFilter")?.addEventListener("change", renderFormulaTable);
   $("#courseraSearch").addEventListener("input", renderCourseraTable);
 
+  // Keyboard shortcuts for Quiz tab
   document.addEventListener("keydown", (e) => {
     if (!$("#syncModal").classList.contains("hidden")) {
       if (e.key === "Escape") closeSyncModal();
@@ -552,10 +623,14 @@ function bindEvents() {
     if (["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName)) return;
 
     const k = e.key.toLowerCase();
-    const keyMap = { a: "A", b: "B", c: "C", d: "D", "1": "A", "2": "B", "3": "C", "4": "D" };
-    if (keyMap[k] && !STATE.answeredCurrent) {
-      e.preventDefault();
-      handleQuizAnswer(keyMap[k]);
+    const slotMap = { a: 0, b: 1, c: 2, d: 3, "1": 0, "2": 1, "3": 2, "4": 3 };
+    if (k in slotMap && !STATE.answeredCurrent) {
+      const btns = $$("#quizCard .option-btn");
+      const targetBtn = btns[slotMap[k]];
+      if (targetBtn && targetBtn.dataset.canonical) {
+        e.preventDefault();
+        handleQuizAnswer(targetBtn.dataset.canonical);
+      }
     } else if (e.key === "ArrowRight" || (e.key === "Enter" && STATE.answeredCurrent)) {
       e.preventDefault();
       moveQuiz(1);
@@ -569,13 +644,128 @@ function bindEvents() {
   });
 }
 
-function applyQuizFilters() {
+// ---------- TAB 1: QUIZ ----------
+function shuffleArray(arr) {
+  const copy = [...arr];
+  for (let i = copy.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [copy[i], copy[j]] = [copy[j], copy[i]];
+  }
+  return copy;
+}
+
+function getOptionDisplayOrder(q) {
+  if (Array.isArray(q._displayOrder) && q._displayOrder.length === 4) {
+    return q._displayOrder;
+  }
+  const letters = ["A", "B", "C", "D"];
+  const collectiveRe = /\b(all of the above|none of the above|both [a-d] and [a-d]|alle der genannten|keine der genannten)\b/i;
+  const fixedD = collectiveRe.test(q.option_d || "");
+  if (fixedD) {
+    q._displayOrder = [...shuffleArray(["A", "B", "C"]), "D"];
+  } else {
+    q._displayOrder = shuffleArray(letters);
+  }
+  return q._displayOrder;
+}
+
+function partitionByRecent(arr, recentSet) {
+  const fresh = [];
+  const recent = [];
+  arr.forEach((q) => {
+    if (recentSet.has(q.id)) recent.push(q);
+    else fresh.push(q);
+  });
+  return [...shuffleArray(fresh), ...shuffleArray(recent)];
+}
+
+function buildAdaptiveOrder(list, mode) {
+  list.forEach((q) => { delete q._displayOrder; });
+  const recentList = loadRecentSeen();
+  const recentSet = new Set(recentList);
+
+  if (mode === "RANDOM") {
+    return partitionByRecent(list, recentSet);
+  }
+
+  const unseen = [];
+  const wrong = [];
+  const safe = [];
+  list.forEach((q) => {
+    const st = q.progress.lernstatus || "Offen";
+    const errs = q.progress.fehlerzaehler || 0;
+    const att = q.progress.attempts || 0;
+    if (st === "Falsch" || st === "Unsicher" || (st !== "Sicher" && errs > 0)) {
+      wrong.push(q);
+    } else if (st === "Offen" && att === 0) {
+      unseen.push(q);
+    } else if (st === "Offen") {
+      unseen.push(q);
+    } else {
+      safe.push(q);
+    }
+  });
+
+  if (mode === "NEW_ERRORS") {
+    const combined = [
+      ...partitionByRecent(unseen, recentSet),
+      ...partitionByRecent(wrong, recentSet),
+    ];
+    return combined.length ? combined : partitionByRecent(list, recentSet);
+  }
+
+  // ADAPTIVE: Prioritize unseen questions (~70%) so learner progresses steadily through all 840 questions,
+  // mix in wrong/unsure (~22%, capped when pool is tiny so 1-2 errors don't repeat on every reload),
+  // and sprinkle already-correct questions rarely (~8%, oldest half shuffled first).
+  const unseenPool = partitionByRecent(unseen, recentSet);
+  const wrongPool = partitionByRecent(wrong, recentSet);
+
+  const sortedSafe = [...safe].sort((a, b) =>
+    String(a.progress.updated_at || "").localeCompare(String(b.progress.updated_at || ""))
+  );
+  const mid = Math.max(1, Math.ceil(sortedSafe.length / 2));
+  const safePool = [
+    ...partitionByRecent(sortedSafe.slice(0, mid), recentSet),
+    ...partitionByRecent(sortedSafe.slice(mid), recentSet),
+  ];
+
+  const hasUnseen = unseenPool.length > 0;
+  const wUnseen = 0.70;
+  const wWrong = hasUnseen ? Math.min(0.22, Math.max(0.05, wrongPool.length * 0.05)) : 0.75;
+  const wSafe = hasUnseen ? Math.min(0.08, Math.max(0.02, safePool.length * 0.015)) : 0.25;
+
+  const result = [];
+  const weights = [
+    { pool: unseenPool, w: wUnseen },
+    { pool: wrongPool, w: wWrong },
+    { pool: safePool, w: wSafe },
+  ];
+
+  while (unseenPool.length || wrongPool.length || safePool.length) {
+    const active = weights.filter((b) => b.pool.length > 0);
+    const totalW = active.reduce((s, b) => s + b.w, 0);
+    let r = Math.random() * totalW;
+    let chosen = active[active.length - 1];
+    for (const b of active) {
+      r -= b.w;
+      if (r <= 0) {
+        chosen = b;
+        break;
+      }
+    }
+    result.push(chosen.pool.shift());
+  }
+  return result;
+}
+
+function applyQuizFilters(preserveFirstId = null) {
   const dom = $("#filterDomain").value;
   const src = $("#filterSource").value;
   const st = $("#filterStatus").value;
+  const mode = $("#filterMode") ? $("#filterMode").value : "ADAPTIVE";
   const query = $("#filterSearch").value.trim().toLowerCase();
 
-  STATE.filtered = STATE.questions.filter((q) => {
+  const matching = STATE.questions.filter((q) => {
     if (dom !== "ALL" && q.capm_domain !== dom) return false;
     if (src !== "ALL" && q.source_type !== src) return false;
     if (st === "OPEN" && q.progress.lernstatus !== "Offen") return false;
@@ -590,6 +780,16 @@ function applyQuizFilters() {
     return true;
   });
 
+  const ordered = buildAdaptiveOrder(matching, mode);
+  if (preserveFirstId && typeof preserveFirstId === "string") {
+    const idx = ordered.findIndex((q) => q.id === preserveFirstId);
+    if (idx > 0) {
+      const [kept] = ordered.splice(idx, 1);
+      ordered.unshift(kept);
+    }
+  }
+
+  STATE.filtered = ordered;
   STATE.quizIndex = 0;
   STATE.answeredCurrent = false;
   STATE.selectedOption = null;
@@ -616,15 +816,123 @@ async function toggleCurrentFlag() {
   renderQuizCard();
 }
 
-async function handleQuizAnswer(letter) {
+function buildQuizFeedbackHtml(q) {
+  if (!STATE.answeredCurrent) return "";
+  const effective = getEffectiveAnswer(q);
+  const isRight = STATE.selectedOption === effective;
+  const research = q.pmi_research;
+  const order = getOptionDisplayOrder(q);
+  const visualIdx = order.indexOf(effective);
+  const visualLetter = ["A", "B", "C", "D"][visualIdx] || effective;
+  const effectiveText = getOptionText(q, effective);
+
+  return `
+      <div class="feedback-box">
+        <div class="alert-banner ${isRight ? "alert-info" : "alert-danger"}">
+          <strong>${isRight ? "✅ Richtig!" : "❌ Leider falsch."}</strong>
+          Richtige Antwort: <b>${esc(visualLetter)}</b> (${esc(effectiveText)})
+          ${q.progress.user_override_answer ? ` · deine eigene Festlegung (Standard: ${esc(q.default_answer)})` : ""}
+        </div>
+
+        <div class="kernregel">💡 Kernregel (DE): ${esc(q.kernregel_de)}</div>
+
+        <div>
+          <strong>Erklärung (${STATE.lang === "DE" && !q._showOriginalEn && q.explanation_de ? "DE" : "EN"}):</strong>
+          <p style="margin:6px 0 0">${esc(getExplanationText(q))}</p>
+        </div>
+
+        ${
+          research
+            ? `
+          <div class="alert-banner alert-warn">
+            <strong>🔍 PMI-Recherchehilfe (${esc(research.verdict)} · Konfidenz: ${esc(research.confidence)}):</strong><br/>
+            <b>Empfohlene Prüfungsantwort: ${esc(research.best_exam_pick)}</b> (${esc(getOptionText(q, research.best_exam_pick))})<br/>
+            <span class="muted">Standard-Referenz: ${esc(research.pmi_standard_ref)}</span>
+            <p style="margin:6px 0 4px">${esc(research.research_summary_de)}</p>
+            <small><b>Prüfungsfalle:</b> ${esc(research.exam_trap_warning_de)}</small>
+          </div>
+        `
+            : q.faktencheck_begruendung
+            ? `
+          <div class="alert-banner alert-warn">
+            <strong>Faktencheck-Hinweis:</strong> ${esc(q.faktencheck_korrektur)} – ${esc(q.faktencheck_begruendung)}
+          </div>
+        `
+            : ""
+        }
+
+        <div class="override-panel">
+          <strong>⚖ Eigene offizielle Antwort festlegen / Notiz speichern:</strong>
+          <div class="override-buttons">
+            ${["A", "B", "C", "D"]
+              .map(
+                (l) => `
+              <button class="btn ${q.progress.user_override_answer === l ? "btn-primary" : "btn-secondary"}" data-override="${l}">
+                Original ${l}
+              </button>
+            `
+              )
+              .join("")}
+            ${
+              research
+                ? `<button class="btn btn-success" data-override="${esc(research.best_exam_pick)}">✓ PMI-Empfehlung (${esc(research.best_exam_pick)})</button>`
+                : ""
+            }
+            ${
+              q.progress.user_override_answer
+                ? `<button class="btn btn-ghost" data-override="">Zurücksetzen</button>`
+                : ""
+            }
+          </div>
+          <textarea id="quizNoteInput" placeholder="Eigene Lernnotiz oder Begründung zu dieser Frage...">${esc(q.progress.user_note)}</textarea>
+          <div>
+            <button class="btn btn-secondary" id="btnSaveNote">💾 Notiz speichern</button>
+          </div>
+        </div>
+
+        <div class="muted" style="font-size:0.82rem">
+          Quelle: ${esc(q.video_title)}
+          ${safeHttpUrl(q.quelle_url) ? ` · <a href="${esc(safeHttpUrl(q.quelle_url))}" target="_blank" rel="noopener">Link öffnen ↗</a>` : ""}
+          ${q.asr_korrekturen?.length ? ` · ASR-Korrekturen: ${esc(q.asr_korrekturen.join(", "))}` : ""}
+        </div>
+      </div>
+    `;
+}
+
+function wireQuizFeedbackListeners(q) {
+  const slot = $("#quizFeedbackSlot");
+  if (!slot) return;
+  slot.querySelectorAll("[data-override]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const val = btn.dataset.override;
+      await saveProgress(q, {
+        user_override_answer: val,
+        user_override_resolved: Boolean(val),
+      });
+      showToast(val ? `Eigene Antwort "${val}" für ${q.id} gespeichert!` : `Eigene Antwort zurückgesetzt`);
+      renderQuizCard();
+    });
+  });
+
+  const btnSaveNote = $("#btnSaveNote");
+  if (btnSaveNote) {
+    btnSaveNote.addEventListener("click", async () => {
+      const note = $("#quizNoteInput").value.trim();
+      await saveProgress(q, { user_note: note });
+      showToast("Notiz gespeichert!");
+    });
+  }
+}
+
+async function handleQuizAnswer(canonicalLetter) {
   const q = STATE.filtered[STATE.quizIndex];
   if (!q || STATE.answeredCurrent) return;
 
   STATE.answeredCurrent = true;
-  STATE.selectedOption = letter;
+  STATE.selectedOption = canonicalLetter;
 
   const effective = getEffectiveAnswer(q);
-  const isRight = letter === effective;
+  const isRight = canonicalLetter === effective;
   const newAttempts = (q.progress.attempts || 0) + 1;
   const newCorrect = (q.progress.correct_count || 0) + (isRight ? 1 : 0);
   const newErrors = (q.progress.fehlerzaehler || 0) + (isRight ? 0 : 1);
@@ -634,15 +942,39 @@ async function handleQuizAnswer(letter) {
       : "Sicher"
     : "Falsch";
 
+  // Selective DOM update: keep scroll position intact (no full #quizCard re-render)
+  const card = $("#quizCard");
+  card.querySelectorAll(".option-btn").forEach((btn) => {
+    const c = btn.dataset.canonical;
+    btn.disabled = true;
+    if (c === effective) btn.classList.add("correct");
+    else if (c === canonicalLetter && c !== effective) btn.classList.add("wrong");
+  });
+
+  const statusPill = $("#quizStatusPill");
+  if (statusPill) {
+    statusPill.textContent = `Status: ${autoStatus}`;
+    statusPill.className = `pill ${
+      autoStatus === "Sicher" ? "pill-ok" : autoStatus === "Falsch" ? "pill-danger" : "pill-warn"
+    }`;
+  }
+  card.querySelectorAll("[data-setstatus]").forEach((btn) => {
+    btn.className = `btn ${autoStatus === btn.dataset.setstatus ? "btn-primary" : "btn-secondary"}`;
+  });
+
+  const slot = $("#quizFeedbackSlot");
+  if (slot) {
+    slot.innerHTML = buildQuizFeedbackHtml(q);
+    wireQuizFeedbackListeners(q);
+  }
+
   await saveProgress(q, {
     attempts: newAttempts,
     correct_count: newCorrect,
     fehlerzaehler: newErrors,
-    last_answer: letter,
+    last_answer: canonicalLetter,
     lernstatus: autoStatus,
   });
-
-  renderQuizCard();
 }
 
 function renderQuizCard() {
@@ -662,6 +994,7 @@ function renderQuizCard() {
   }
 
   const q = STATE.filtered[STATE.quizIndex];
+  recordRecentSeen(q.id);
   const pct = ((STATE.quizIndex + 1) / total) * 100;
   $("#quizCounter").textContent = `Frage ${STATE.quizIndex + 1} von ${total} (${q.id})`;
   $("#quizProgressFill").style.width = `${pct}%`;
@@ -713,98 +1046,26 @@ function renderQuizCard() {
     `;
   }
 
-  const optionsHtml = ["A", "B", "C", "D"]
-    .map((letter) => {
+  const displayOrder = getOptionDisplayOrder(q);
+  const visualLabels = ["A", "B", "C", "D"];
+  const optionsHtml = displayOrder
+    .map((canonical, idx) => {
+      const vLabel = visualLabels[idx];
       let cls = "option-btn";
       if (STATE.answeredCurrent) {
-        if (letter === effective) cls += " correct";
-        else if (letter === STATE.selectedOption && letter !== effective) cls += " wrong";
+        if (canonical === effective) cls += " correct";
+        else if (canonical === STATE.selectedOption && canonical !== effective) cls += " wrong";
       }
       return `
-        <button class="${cls}" data-opt="${letter}" ${STATE.answeredCurrent ? "disabled" : ""}>
-          <span class="option-letter">${letter}</span>
-          <span>${esc(getOptionText(q, letter))}</span>
+        <button class="${cls}" data-canonical="${canonical}" ${STATE.answeredCurrent ? "disabled" : ""}>
+          <span class="option-letter">${vLabel}</span>
+          <span>${esc(getOptionText(q, canonical))}</span>
         </button>
       `;
     })
     .join("");
 
-  let feedbackHtml = "";
-  if (STATE.answeredCurrent) {
-    const isRight = STATE.selectedOption === effective;
-    const research = q.pmi_research;
-    feedbackHtml = `
-      <div class="feedback-box">
-        <div class="alert-banner ${isRight ? "alert-info" : "alert-danger"}">
-          <strong>${isRight ? "✅ Richtig!" : "❌ Leider falsch."}</strong>
-          Gewertete Antwort: <b>${esc(effective)}</b>
-          ${q.progress.user_override_answer ? ` (deine eigene Festlegung; Standard war ${esc(q.default_answer)})` : ""}
-        </div>
-
-        <div class="kernregel">💡 Kernregel (DE): ${esc(q.kernregel_de)}</div>
-
-        <div>
-          <strong>Erklärung (EN):</strong>
-          <p style="margin:6px 0 0">${esc(q.explanation_en)}</p>
-        </div>
-
-        ${
-          research
-            ? `
-          <div class="alert-banner alert-warn">
-            <strong>🔍 PMI-Recherchehilfe (${esc(research.verdict)} · Konfidenz: ${esc(research.confidence)}):</strong><br/>
-            <b>Empfohlene Prüfungsantwort: ${esc(research.best_exam_pick)}</b> (Video sagt: ${esc(q.default_answer)})<br/>
-            <span class="muted">Standard-Referenz: ${esc(research.pmi_standard_ref)}</span>
-            <p style="margin:6px 0 4px">${esc(research.research_summary_de)}</p>
-            <small><b>Prüfungsfalle:</b> ${esc(research.exam_trap_warning_de)}</small>
-          </div>
-        `
-            : q.faktencheck_begruendung
-            ? `
-          <div class="alert-banner alert-warn">
-            <strong>Faktencheck-Hinweis:</strong> ${esc(q.faktencheck_korrektur)} – ${esc(q.faktencheck_begruendung)}
-          </div>
-        `
-            : ""
-        }
-
-        <div class="override-panel">
-          <strong>⚖ Eigene offizielle Antwort festlegen / Notiz speichern:</strong>
-          <div class="override-buttons">
-            ${["A", "B", "C", "D"]
-              .map(
-                (l) => `
-              <button class="btn ${q.progress.user_override_answer === l ? "btn-primary" : "btn-secondary"}" data-override="${l}">
-                Antwort ${l}
-              </button>
-            `
-              )
-              .join("")}
-            ${
-              research
-                ? `<button class="btn btn-success" data-override="${esc(research.best_exam_pick)}">✓ PMI-Empfehlung (${esc(research.best_exam_pick)})</button>`
-                : ""
-            }
-            ${
-              q.progress.user_override_answer
-                ? `<button class="btn btn-ghost" data-override="">Zurücksetzen</button>`
-                : ""
-            }
-          </div>
-          <textarea id="quizNoteInput" placeholder="Eigene Lernnotiz oder Begründung zu dieser Frage...">${esc(q.progress.user_note)}</textarea>
-          <div>
-            <button class="btn btn-secondary" id="btnSaveNote">💾 Notiz speichern</button>
-          </div>
-        </div>
-
-        <div class="muted" style="font-size:0.82rem">
-          Quelle: ${esc(q.video_title)}
-          ${safeHttpUrl(q.quelle_url) ? ` · <a href="${esc(safeHttpUrl(q.quelle_url))}" target="_blank" rel="noopener">Link öffnen ↗</a>` : ""}
-          ${q.asr_korrekturen?.length ? ` · ASR-Korrekturen: ${esc(q.asr_korrekturen.join(", "))}` : ""}
-        </div>
-      </div>
-    `;
-  }
+  const feedbackHtml = buildQuizFeedbackHtml(q);
 
   card.innerHTML = `
     <div class="q-meta">
@@ -815,17 +1076,24 @@ function renderQuizCard() {
         ${fcBadge}
         ${overrideBadge}
         ${userFlagBadge}
-        <span class="pill ${statusPillClass}">Status: ${esc(q.progress.lernstatus)}</span>
+        <span class="pill ${statusPillClass}" id="quizStatusPill">Status: ${esc(q.progress.lernstatus)}</span>
       </div>
-      <button class="btn btn-ghost" id="btnFlagQuestion">
-        ${q.progress.user_flagged ? "🚩 Markiert" : "⚑ Markieren"}
-      </button>
+      <div style="display:flex;gap:6px;align-items:center">
+        ${
+          STATE.lang === "DE"
+            ? `<button class="btn btn-ghost" id="btnToggleOrigEn">${q._showOriginalEn ? "🇩🇪 DE anzeigen" : "🇬🇧 Original (EN)"}</button>`
+            : ""
+        }
+        <button class="btn btn-ghost" id="btnFlagQuestion">
+          ${q.progress.user_flagged ? "🚩 Markiert" : "⚑ Markieren"}
+        </button>
+      </div>
     </div>
 
     ${warningBanner}
-    <div class="q-text">${esc(q.question_en)}</div>
+    <div class="q-text">${esc(getQuestionText(q))}</div>
     <div class="options-list">${optionsHtml}</div>
-    ${feedbackHtml}
+    <div id="quizFeedbackSlot">${feedbackHtml}</div>
 
     <div class="card-footer">
       <div class="status-buttons">
@@ -845,8 +1113,12 @@ function renderQuizCard() {
     </div>
   `;
 
-  card.querySelectorAll("[data-opt]").forEach((btn) => {
-    btn.addEventListener("click", () => handleQuizAnswer(btn.dataset.opt));
+  card.querySelectorAll("[data-canonical]").forEach((btn) => {
+    btn.addEventListener("click", () => handleQuizAnswer(btn.dataset.canonical));
+  });
+  $("#btnToggleOrigEn")?.addEventListener("click", () => {
+    q._showOriginalEn = !q._showOriginalEn;
+    renderQuizCard();
   });
   $("#btnFlagQuestion").addEventListener("click", toggleCurrentFlag);
   $("#btnPrevQ").addEventListener("click", () => moveQuiz(-1));
@@ -860,28 +1132,10 @@ function renderQuizCard() {
     });
   });
 
-  card.querySelectorAll("[data-override]").forEach((btn) => {
-    btn.addEventListener("click", async () => {
-      const val = btn.dataset.override;
-      await saveProgress(q, {
-        user_override_answer: val,
-        user_override_resolved: Boolean(val),
-      });
-      showToast(val ? `Eigene Antwort "${val}" für ${q.id} gespeichert!` : `Eigene Antwort zurückgesetzt`);
-      renderQuizCard();
-    });
-  });
-
-  const btnSaveNote = $("#btnSaveNote");
-  if (btnSaveNote) {
-    btnSaveNote.addEventListener("click", async () => {
-      const note = $("#quizNoteInput").value.trim();
-      await saveProgress(q, { user_note: note });
-      showToast("Notiz gespeichert!");
-    });
-  }
+  wireQuizFeedbackListeners(q);
 }
 
+// ---------- TAB 2: REVIEW DISPUTED QUESTIONS ----------
 function renderReviewTab() {
   const mode = $("#reviewFilter").value;
   const allDisputed = STATE.questions.filter((q) => isDisputed(q));
@@ -1064,6 +1318,7 @@ function renderReviewDetail(q) {
   }
 }
 
+// ---------- TAB 3: EXAM SIMULATION ----------
 function pickRandom(arr, count) {
   const copy = [...arr];
   for (let i = copy.length - 1; i > 0; i--) {
@@ -1282,6 +1537,7 @@ function finishExam() {
   });
 }
 
+// ---------- TAB 4: DASHBOARD & CHEATSHEET ----------
 function renderDashboardTab() {
   const qs = STATE.questions;
   const counts = { Sicher: 0, Unsicher: 0, Falsch: 0, Offen: 0 };
@@ -1324,22 +1580,32 @@ function renderDashboardTab() {
 
 function renderFormulaTable() {
   const q = ($("#formulaSearch").value || "").trim().toLowerCase();
+  const typFilter = $("#formulaTypeFilter") ? $("#formulaTypeFilter").value : "ALL";
+  const domFilter = $("#formulaDomainFilter") ? $("#formulaDomainFilter").value : "ALL";
+
   const rows = STATE.formulas.filter((f) => {
+    const fTyp = f.typ || "Formel";
+    const fDom = f.domain || "Alle";
+    if (typFilter !== "ALL" && fTyp !== typFilter) return false;
+    if (domFilter !== "ALL" && fDom !== domFilter) return false;
     if (!q) return true;
-    return `${f.kategorie} ${f.kennzahl} ${f.formel} ${f.interpretation} ${f.beispiel}`.toLowerCase().includes(q);
+    return `${fTyp} ${fDom} ${f.kategorie} ${f.kennzahl} ${f.formel} ${f.interpretation} ${f.beispiel}`.toLowerCase().includes(q);
   });
+
   $("#formulaTable tbody").innerHTML = rows
-    .map(
-      (f) => `
+    .map((f) => {
+      const fTyp = f.typ || "Formel";
+      const badgeCls = fTyp === "Begriffsfallen" ? "pill-warn" : fTyp === "Begriff" ? "pill-domain" : "pill-ok";
+      return `
     <tr>
-      <td>${esc(f.kategorie)}</td>
+      <td><span class="pill ${badgeCls}">${esc(fTyp)}</span><div class="muted" style="font-size:0.75rem;margin-top:3px">${esc(f.domain || f.kategorie)}</div></td>
       <td><b>${esc(f.kennzahl)}</b></td>
       <td><code>${esc(f.formel)}</code></td>
       <td>${esc(f.interpretation)}</td>
       <td>${esc(f.beispiel)}</td>
     </tr>
-  `
-    )
+  `;
+    })
     .join("");
 }
 
