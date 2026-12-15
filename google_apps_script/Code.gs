@@ -21,13 +21,28 @@ function jsonResponse_(obj) {
     .setMimeType(ContentService.MimeType.JSON);
 }
 
+function constantTimeEquals_(a, b) {
+  const sa = String(a || '');
+  const sb = String(b || '');
+  const maxLen = Math.max(sa.length, sb.length);
+  let diff = sa.length ^ sb.length;
+  for (let i = 0; i < maxLen; i++) {
+    const ca = i < sa.length ? sa.charCodeAt(i) : 0;
+    const cb = i < sb.length ? sb.charCodeAt(i) : 0;
+    diff |= (ca ^ cb);
+  }
+  return diff === 0 && sa.length > 0;
+}
+
 function verifyToken_(providedToken) {
   const expected = PropertiesService.getScriptProperties().getProperty('SYNC_TOKEN');
-  if (!expected) {
-    return { ok: false, error: 'SYNC_TOKEN ist noch nicht in den Skripteigenschaften hinterlegt.' };
+  if (!expected || !String(expected).trim()) {
+    console.error('SYNC_TOKEN fehlt in den Skripteigenschaften.');
+    return { ok: false, error: 'Nicht autorisiert.' };
   }
-  if (!providedToken || String(providedToken).trim() !== String(expected).trim()) {
-    return { ok: false, error: 'Ungültiges SYNC_TOKEN (Zugriff verweigert).' };
+  const provided = typeof providedToken === 'string' ? providedToken.trim() : '';
+  if (!constantTimeEquals_(provided, String(expected).trim())) {
+    return { ok: false, error: 'Nicht autorisiert.' };
   }
   return { ok: true };
 }
@@ -57,153 +72,158 @@ function readTable_(ss, sheetName) {
   return rows;
 }
 
+function readAllDataResponse_() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+
+  const progressMap = {};
+  readTable_(ss, SHEET_PROGRESS).forEach(r => {
+    const id = String(r.ID || '').trim();
+    if (!id) return;
+    progressMap[id] = {
+      lernstatus: String(r.lernstatus || 'Offen'),
+      fehlerzaehler: Number(r.fehlerzaehler || 0),
+      attempts: Number(r.attempts || 0),
+      correct_count: Number(r.correct_count || 0),
+      last_answer: String(r.last_answer || ''),
+      user_flagged: toBool_(r.user_flagged),
+      user_override_answer: String(r.user_override_answer || ''),
+      user_override_resolved: toBool_(r.user_override_resolved),
+      user_note: String(r.user_note || ''),
+      updated_at: String(r.updated_at || ''),
+    };
+  });
+
+  const researchMap = {};
+  readTable_(ss, SHEET_RESEARCH).forEach(r => {
+    const mid = String(r.master_id || '').trim();
+    if (!mid) return;
+    researchMap[mid] = {
+      master_id: mid,
+      video_id: String(r.video_id || ''),
+      question_nr: Number(r.question_nr || 0),
+      video_answer: String(r.video_answer || ''),
+      verdict: String(r.verdict || ''),
+      best_exam_pick: String(r.best_exam_pick || ''),
+      confidence: String(r.confidence || ''),
+      pmi_standard_ref: String(r.pmi_standard_ref || ''),
+      research_summary_de: String(r.research_summary_de || ''),
+      exam_trap_warning_de: String(r.exam_trap_warning_de || ''),
+    };
+  });
+
+  const defaultProgress = (rowStatus, rowErrors, rowNote) => ({
+    lernstatus: String(rowStatus || 'Offen'),
+    fehlerzaehler: Number(rowErrors || 0),
+    attempts: 0,
+    correct_count: 0,
+    last_answer: '',
+    user_flagged: false,
+    user_override_answer: '',
+    user_override_resolved: false,
+    user_note: String(rowNote || ''),
+    updated_at: '',
+  });
+
+  const questions = [];
+
+  readTable_(ss, SHEET_VIDEO).forEach(r => {
+    const id = String(r.ID || '').trim();
+    if (!id) return;
+    const asrRaw = String(r.ASR_Korrekturen || '').trim();
+    const prog = progressMap[id] || defaultProgress(r.Lernstatus, r.Fehlerzaehler, r.Notizen);
+    questions.push({
+      id: id,
+      source_type: 'video',
+      video_title: String(r.Video_Titel || ''),
+      question_nr: Number(r.Frage_Nr || 0),
+      herkunft_typ: 'YouTube-Video',
+      quelle_url: String(r.Video_URL || ''),
+      capm_domain: String(r.CAPM_Domaene || ''),
+      subtopic: String(r.Unterthema || ''),
+      question_en: String(r.Frage_EN || ''),
+      option_a: String(r.Option_A || ''),
+      option_b: String(r.Option_B || ''),
+      option_c: String(r.Option_C || ''),
+      option_d: String(r.Option_D || ''),
+      default_answer: String(r.Video_Antwort || '').trim(),
+      faktencheck_status: String(r.Faktencheck_Status || 'OK'),
+      faktencheck_korrektur: String(r.Faktencheck_Korrektur || ''),
+      faktencheck_begruendung: String(r.Faktencheck_Begruendung || ''),
+      explanation_en: String(r.Erklaerung_EN || ''),
+      kernregel_de: String(r.Kernregel_DE || ''),
+      asr_korrekturen: asrRaw ? asrRaw.split(';').map(s => s.trim()).filter(Boolean) : [],
+      pmi_research: researchMap[id] || null,
+      progress: prog,
+    });
+  });
+
+  readTable_(ss, SHEET_ONLINE).forEach(r => {
+    const id = String(r.ID || '').trim();
+    if (!id) return;
+    const prog = progressMap[id] || defaultProgress(r.Lernstatus, r.Fehlerzaehler, r.Notizen);
+    questions.push({
+      id: id,
+      source_type: 'online',
+      video_title: String(r.Herkunft_Typ || 'Online-Quelle'),
+      question_nr: null,
+      herkunft_typ: String(r.Herkunft_Typ || 'Online-Quelle'),
+      quelle_url: String(r.Quelle_URL || ''),
+      capm_domain: String(r.CAPM_Domaene || ''),
+      subtopic: String(r.Unterthema || ''),
+      question_en: String(r.Frage_EN || ''),
+      option_a: String(r.Option_A || ''),
+      option_b: String(r.Option_B || ''),
+      option_c: String(r.Option_C || ''),
+      option_d: String(r.Option_D || ''),
+      default_answer: String(r.Richtige_Antwort || '').trim(),
+      faktencheck_status: String(r.Faktencheck_Status || 'OK'),
+      faktencheck_korrektur: String(r.Faktencheck_Korrektur || ''),
+      faktencheck_begruendung: String(r.Faktencheck_Begruendung || ''),
+      explanation_en: String(r.Erklaerung_EN || ''),
+      kernregel_de: String(r.Kernregel_DE || ''),
+      asr_korrekturen: [],
+      pmi_research: null,
+      progress: prog,
+    });
+  });
+
+  const coursera = readTable_(ss, SHEET_COURSERA).map(r => ({
+    quelldatei: String(r.Quelldatei || ''),
+    capm_domaene: String(r.CAPM_Domaene || ''),
+    relevanz: String(r.Relevanz || ''),
+    kernaussage_fuer_capm: String(r.Kernaussage_fuer_CAPM || ''),
+    pmi_vs_google_hinweis: String(r.PMI_vs_Google_Hinweis || ''),
+  }));
+
+  const formulas = readTable_(ss, SHEET_FORMULAS).map(r => ({
+    kategorie: String(r.Kategorie || ''),
+    kennzahl: String(r['Kennzahl / Begriff'] || ''),
+    formel: String(r.Formel || ''),
+    interpretation: String(r['Interpretation / Prüfungsregel'] || ''),
+    beispiel: String(r.Kurzbeispiel || ''),
+  }));
+
+  return jsonResponse_({
+    ok: true,
+    mode: 'google-sheets',
+    synced_at: new Date().toISOString(),
+    questions: questions,
+    videos: [],
+    coursera: coursera,
+    formulas: formulas,
+  });
+}
+
+// deprecated: bitte POST { action: "read", token } verwenden
 function doGet(e) {
   try {
     const token = (e && e.parameter && e.parameter.token) || '';
     const auth = verifyToken_(token);
     if (!auth.ok) return jsonResponse_(auth);
-
-    const ss = SpreadsheetApp.getActiveSpreadsheet();
-
-    const progressMap = {};
-    readTable_(ss, SHEET_PROGRESS).forEach(r => {
-      const id = String(r.ID || '').trim();
-      if (!id) return;
-      progressMap[id] = {
-        lernstatus: String(r.lernstatus || 'Offen'),
-        fehlerzaehler: Number(r.fehlerzaehler || 0),
-        attempts: Number(r.attempts || 0),
-        correct_count: Number(r.correct_count || 0),
-        last_answer: String(r.last_answer || ''),
-        user_flagged: toBool_(r.user_flagged),
-        user_override_answer: String(r.user_override_answer || ''),
-        user_override_resolved: toBool_(r.user_override_resolved),
-        user_note: String(r.user_note || ''),
-        updated_at: String(r.updated_at || ''),
-      };
-    });
-
-    const researchMap = {};
-    readTable_(ss, SHEET_RESEARCH).forEach(r => {
-      const mid = String(r.master_id || '').trim();
-      if (!mid) return;
-      researchMap[mid] = {
-        master_id: mid,
-        video_id: String(r.video_id || ''),
-        question_nr: Number(r.question_nr || 0),
-        video_answer: String(r.video_answer || ''),
-        verdict: String(r.verdict || ''),
-        best_exam_pick: String(r.best_exam_pick || ''),
-        confidence: String(r.confidence || ''),
-        pmi_standard_ref: String(r.pmi_standard_ref || ''),
-        research_summary_de: String(r.research_summary_de || ''),
-        exam_trap_warning_de: String(r.exam_trap_warning_de || ''),
-      };
-    });
-
-    const defaultProgress = (rowStatus, rowErrors, rowNote) => ({
-      lernstatus: String(rowStatus || 'Offen'),
-      fehlerzaehler: Number(rowErrors || 0),
-      attempts: 0,
-      correct_count: 0,
-      last_answer: '',
-      user_flagged: false,
-      user_override_answer: '',
-      user_override_resolved: false,
-      user_note: String(rowNote || ''),
-      updated_at: '',
-    });
-
-    const questions = [];
-
-    readTable_(ss, SHEET_VIDEO).forEach(r => {
-      const id = String(r.ID || '').trim();
-      if (!id) return;
-      const asrRaw = String(r.ASR_Korrekturen || '').trim();
-      const prog = progressMap[id] || defaultProgress(r.Lernstatus, r.Fehlerzaehler, r.Notizen);
-      questions.push({
-        id: id,
-        source_type: 'video',
-        video_title: String(r.Video_Titel || ''),
-        question_nr: Number(r.Frage_Nr || 0),
-        herkunft_typ: 'YouTube-Video',
-        quelle_url: String(r.Video_URL || ''),
-        capm_domain: String(r.CAPM_Domaene || ''),
-        subtopic: String(r.Unterthema || ''),
-        question_en: String(r.Frage_EN || ''),
-        option_a: String(r.Option_A || ''),
-        option_b: String(r.Option_B || ''),
-        option_c: String(r.Option_C || ''),
-        option_d: String(r.Option_D || ''),
-        default_answer: String(r.Video_Antwort || '').trim(),
-        faktencheck_status: String(r.Faktencheck_Status || 'OK'),
-        faktencheck_korrektur: String(r.Faktencheck_Korrektur || ''),
-        faktencheck_begruendung: String(r.Faktencheck_Begruendung || ''),
-        explanation_en: String(r.Erklaerung_EN || ''),
-        kernregel_de: String(r.Kernregel_DE || ''),
-        asr_korrekturen: asrRaw ? asrRaw.split(';').map(s => s.trim()).filter(Boolean) : [],
-        pmi_research: researchMap[id] || null,
-        progress: prog,
-      });
-    });
-
-    readTable_(ss, SHEET_ONLINE).forEach(r => {
-      const id = String(r.ID || '').trim();
-      if (!id) return;
-      const prog = progressMap[id] || defaultProgress(r.Lernstatus, r.Fehlerzaehler, r.Notizen);
-      questions.push({
-        id: id,
-        source_type: 'online',
-        video_title: String(r.Herkunft_Typ || 'Online-Quelle'),
-        question_nr: null,
-        herkunft_typ: String(r.Herkunft_Typ || 'Online-Quelle'),
-        quelle_url: String(r.Quelle_URL || ''),
-        capm_domain: String(r.CAPM_Domaene || ''),
-        subtopic: String(r.Unterthema || ''),
-        question_en: String(r.Frage_EN || ''),
-        option_a: String(r.Option_A || ''),
-        option_b: String(r.Option_B || ''),
-        option_c: String(r.Option_C || ''),
-        option_d: String(r.Option_D || ''),
-        default_answer: String(r.Richtige_Antwort || '').trim(),
-        faktencheck_status: String(r.Faktencheck_Status || 'OK'),
-        faktencheck_korrektur: String(r.Faktencheck_Korrektur || ''),
-        faktencheck_begruendung: String(r.Faktencheck_Begruendung || ''),
-        explanation_en: String(r.Erklaerung_EN || ''),
-        kernregel_de: String(r.Kernregel_DE || ''),
-        asr_korrekturen: [],
-        pmi_research: null,
-        progress: prog,
-      });
-    });
-
-    const coursera = readTable_(ss, SHEET_COURSERA).map(r => ({
-      quelldatei: String(r.Quelldatei || ''),
-      capm_domaene: String(r.CAPM_Domaene || ''),
-      relevanz: String(r.Relevanz || ''),
-      kernaussage_fuer_capm: String(r.Kernaussage_fuer_CAPM || ''),
-      pmi_vs_google_hinweis: String(r.PMI_vs_Google_Hinweis || ''),
-    }));
-
-    const formulas = readTable_(ss, SHEET_FORMULAS).map(r => ({
-      kategorie: String(r.Kategorie || ''),
-      kennzahl: String(r['Kennzahl / Begriff'] || ''),
-      formel: String(r.Formel || ''),
-      interpretation: String(r['Interpretation / Prüfungsregel'] || ''),
-      beispiel: String(r.Kurzbeispiel || ''),
-    }));
-
-    return jsonResponse_({
-      ok: true,
-      mode: 'google-sheets',
-      synced_at: new Date().toISOString(),
-      questions: questions,
-      videos: [],
-      coursera: coursera,
-      formulas: formulas,
-    });
+    return readAllDataResponse_();
   } catch (err) {
-    return jsonResponse_({ ok: false, error: String(err) });
+    console.error('doGet Fehler:', err);
+    return jsonResponse_({ ok: false, error: 'Interner Serverfehler bei der Verarbeitung.' });
   }
 }
 
@@ -215,6 +235,10 @@ function doPost(e) {
     const token = body.token || (e && e.parameter && e.parameter.token) || '';
     const auth = verifyToken_(token);
     if (!auth.ok) return jsonResponse_(auth);
+
+    if (body.action === 'read') {
+      return readAllDataResponse_();
+    }
 
     const updates = Array.isArray(body.updates) ? body.updates : (body.id ? [body] : []);
     if (!updates.length) {
@@ -293,7 +317,8 @@ function doPost(e) {
 
     return jsonResponse_({ ok: true, updated: updatedCount, synced_at: nowIso });
   } catch (err) {
-    return jsonResponse_({ ok: false, error: String(err) });
+    console.error('doPost Fehler:', err);
+    return jsonResponse_({ ok: false, error: 'Interner Serverfehler bei der Verarbeitung.' });
   } finally {
     try { lock.releaseLock(); } catch (_) {}
   }
