@@ -1,4 +1,4 @@
-const CACHE_NAME = "capm-lernapp-shell-v2";
+const CACHE_NAME = "capm-lernapp-shell-v5";
 const SHELL_ASSETS = [
   "./",
   "./index.html",
