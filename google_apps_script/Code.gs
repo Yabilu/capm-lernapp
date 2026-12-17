@@ -72,162 +72,203 @@ function readTable_(ss, sheetName) {
   return rows;
 }
 
+function normalizeKategorie_(val, lernstatus) {
+  const n = Number(val);
+  if (n === 1 || n === 2 || n === 3) return n;
+  return String(lernstatus || '') === 'Sicher' ? 2 : 1;
+}
+
+function findOrCreateCol_(sheet, headerName) {
+  if (!sheet || sheet.getLastRow() === 0) return -1;
+  const lastCol = Math.max(1, sheet.getLastColumn());
+  const headers = sheet.getRange(1, 1, 1, lastCol).getValues()[0];
+  for (let i = 0; i < headers.length; i++) {
+    if (String(headers[i] || '').trim().toLowerCase() === headerName.toLowerCase()) {
+      return i + 1;
+    }
+  }
+  const newCol = lastCol + 1;
+  sheet.getRange(1, newCol).setValue(headerName);
+  return newCol;
+}
+
+/**
+ * GET ?token=<SYNC_TOKEN>
+ * Liefert das komplette Bootstrap-JSON identisch zum lokalen /api/bootstrap Endpunkt.
+ */
 function readAllDataResponse_() {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
 
-  const progressMap = {};
-  readTable_(ss, SHEET_PROGRESS).forEach(r => {
-    const id = String(r.ID || '').trim();
-    if (!id) return;
-    progressMap[id] = {
-      lernstatus: String(r.lernstatus || 'Offen'),
-      fehlerzaehler: Number(r.fehlerzaehler || 0),
-      attempts: Number(r.attempts || 0),
-      correct_count: Number(r.correct_count || 0),
-      last_answer: String(r.last_answer || ''),
-      user_flagged: toBool_(r.user_flagged),
-      user_override_answer: String(r.user_override_answer || ''),
-      user_override_resolved: toBool_(r.user_override_resolved),
-      user_note: String(r.user_note || ''),
-      updated_at: String(r.updated_at || ''),
-    };
-  });
-
-  const researchMap = {};
-  readTable_(ss, SHEET_RESEARCH).forEach(r => {
-    const mid = String(r.master_id || '').trim();
-    if (!mid) return;
-    researchMap[mid] = {
-      master_id: mid,
-      video_id: String(r.video_id || ''),
-      question_nr: Number(r.question_nr || 0),
-      video_answer: String(r.video_answer || ''),
-      verdict: String(r.verdict || ''),
-      best_exam_pick: String(r.best_exam_pick || ''),
-      confidence: String(r.confidence || ''),
-      pmi_standard_ref: String(r.pmi_standard_ref || ''),
-      research_summary_de: String(r.research_summary_de || ''),
-      exam_trap_warning_de: String(r.exam_trap_warning_de || ''),
-    };
-  });
-
-  const defaultProgress = (rowStatus, rowErrors, rowNote) => ({
-    lernstatus: String(rowStatus || 'Offen'),
-    fehlerzaehler: Number(rowErrors || 0),
-    attempts: 0,
-    correct_count: 0,
-    last_answer: '',
-    user_flagged: false,
-    user_override_answer: '',
-    user_override_resolved: false,
-    user_note: String(rowNote || ''),
-    updated_at: '',
-  });
-
-  const questions = [];
-
-  readTable_(ss, SHEET_VIDEO).forEach(r => {
-    const id = String(r.ID || '').trim();
-    if (!id) return;
-    const asrRaw = String(r.ASR_Korrekturen || '').trim();
-    const prog = progressMap[id] || defaultProgress(r.Lernstatus, r.Fehlerzaehler, r.Notizen);
-    questions.push({
-      id: id,
-      source_type: 'video',
-      video_title: String(r.Video_Titel || ''),
-      question_nr: Number(r.Frage_Nr || 0),
-      herkunft_typ: 'YouTube-Video',
-      quelle_url: String(r.Video_URL || ''),
-      capm_domain: String(r.CAPM_Domaene || ''),
-      subtopic: String(r.Unterthema || ''),
-      question_en: String(r.Frage_EN || ''),
-      option_a: String(r.Option_A || ''),
-      option_b: String(r.Option_B || ''),
-      option_c: String(r.Option_C || ''),
-      option_d: String(r.Option_D || ''),
-      default_answer: String(r.Video_Antwort || '').trim(),
-      faktencheck_status: String(r.Faktencheck_Status || 'OK'),
-      faktencheck_korrektur: String(r.Faktencheck_Korrektur || ''),
-      faktencheck_begruendung: String(r.Faktencheck_Begruendung || ''),
-      explanation_en: String(r.Erklaerung_EN || ''),
-      question_de: String(r.frage_de || ''),
-      option_a_de: String(r.option_a_de || ''),
-      option_b_de: String(r.option_b_de || ''),
-      option_c_de: String(r.option_c_de || ''),
-      option_d_de: String(r.option_d_de || ''),
-      explanation_de: String(r.erklaerung_de || ''),
-      kernregel_de: String(r.Kernregel_DE || ''),
-      asr_korrekturen: asrRaw ? asrRaw.split(';').map(s => s.trim()).filter(Boolean) : [],
-      pmi_research: researchMap[id] || null,
-      progress: prog,
+    // 1. Fortschritt aus 06_App_Progress laden
+    const progressMap = {};
+    readTable_(ss, SHEET_PROGRESS).forEach(r => {
+      const id = String(r.ID || '').trim();
+      if (!id) return;
+      progressMap[id] = {
+        lernstatus: String(r.lernstatus || 'Offen'),
+        fehlerzaehler: Number(r.fehlerzaehler || 0),
+        attempts: Number(r.attempts || 0),
+        correct_count: Number(r.correct_count || 0),
+        last_answer: String(r.last_answer || ''),
+        user_flagged: toBool_(r.user_flagged),
+        user_override_answer: String(r.user_override_answer || ''),
+        user_override_resolved: toBool_(r.user_override_resolved),
+        user_note: String(r.user_note || ''),
+        updated_at: String(r.updated_at || ''),
+        kategorie: normalizeKategorie_(r.Kategorie !== undefined ? r.Kategorie : r.kategorie, r.lernstatus),
+      };
     });
-  });
 
-  readTable_(ss, SHEET_ONLINE).forEach(r => {
-    const id = String(r.ID || '').trim();
-    if (!id) return;
-    const prog = progressMap[id] || defaultProgress(r.Lernstatus, r.Fehlerzaehler, r.Notizen);
-    questions.push({
-      id: id,
-      source_type: 'online',
-      video_title: String(r.Herkunft_Typ || 'Online-Quelle'),
-      question_nr: null,
-      herkunft_typ: String(r.Herkunft_Typ || 'Online-Quelle'),
-      quelle_url: String(r.Quelle_URL || ''),
-      capm_domain: String(r.CAPM_Domaene || ''),
-      subtopic: String(r.Unterthema || ''),
-      question_en: String(r.Frage_EN || ''),
-      option_a: String(r.Option_A || ''),
-      option_b: String(r.Option_B || ''),
-      option_c: String(r.Option_C || ''),
-      option_d: String(r.Option_D || ''),
-      default_answer: String(r.Richtige_Antwort || '').trim(),
-      faktencheck_status: String(r.Faktencheck_Status || 'OK'),
-      faktencheck_korrektur: String(r.Faktencheck_Korrektur || ''),
-      faktencheck_begruendung: String(r.Faktencheck_Begruendung || ''),
-      explanation_en: String(r.Erklaerung_EN || ''),
-      question_de: String(r.frage_de || ''),
-      option_a_de: String(r.option_a_de || ''),
-      option_b_de: String(r.option_b_de || ''),
-      option_c_de: String(r.option_c_de || ''),
-      option_d_de: String(r.option_d_de || ''),
-      explanation_de: String(r.erklaerung_de || ''),
-      kernregel_de: String(r.Kernregel_DE || ''),
-      asr_korrekturen: [],
-      pmi_research: null,
-      progress: prog,
+    // 2. PMI-Recherche aus 07_PMI_Recherche laden
+    const researchMap = {};
+    readTable_(ss, SHEET_RESEARCH).forEach(r => {
+      const mid = String(r.master_id || '').trim();
+      if (!mid) return;
+      researchMap[mid] = {
+        master_id: mid,
+        video_id: String(r.video_id || ''),
+        question_nr: Number(r.question_nr || 0),
+        video_answer: String(r.video_answer || ''),
+        verdict: String(r.verdict || ''),
+        best_exam_pick: String(r.best_exam_pick || ''),
+        confidence: String(r.confidence || ''),
+        pmi_standard_ref: String(r.pmi_standard_ref || ''),
+        research_summary_de: String(r.research_summary_de || ''),
+        exam_trap_warning_de: String(r.exam_trap_warning_de || ''),
+      };
     });
-  });
 
-  const coursera = readTable_(ss, SHEET_COURSERA).map(r => ({
-    quelldatei: String(r.Quelldatei || ''),
-    capm_domaene: String(r.CAPM_Domaene || ''),
-    relevanz: String(r.Relevanz || ''),
-    kernaussage_fuer_capm: String(r.Kernaussage_fuer_CAPM || ''),
-    pmi_vs_google_hinweis: String(r.PMI_vs_Google_Hinweis || ''),
-  }));
+    const defaultProgress = (rowStatus, rowErrors, rowNote, rowKategorie) => ({
+      lernstatus: String(rowStatus || 'Offen'),
+      fehlerzaehler: Number(rowErrors || 0),
+      attempts: 0,
+      correct_count: 0,
+      last_answer: '',
+      user_flagged: false,
+      user_override_answer: '',
+      user_override_resolved: false,
+      user_note: String(rowNote || ''),
+      updated_at: '',
+      kategorie: normalizeKategorie_(rowKategorie, rowStatus),
+    });
 
-  const formulas = readTable_(ss, SHEET_FORMULAS).map(r => ({
-    typ: String(r.Typ || 'Formel'),
-    domain: String(r.Domain || 'Alle'),
-    kategorie: String(r.Kategorie || ''),
-    kennzahl: String(r['Kennzahl / Begriff'] || ''),
-    formel: String(r['Formel / Definition'] || r.Formel || ''),
-    interpretation: String(r['Interpretation / Prüfungsregel'] || ''),
-    beispiel: String(r.Kurzbeispiel || ''),
-  }));
+    const questions = [];
 
-  return jsonResponse_({
-    ok: true,
-    mode: 'google-sheets',
-    synced_at: new Date().toISOString(),
-    questions: questions,
-    videos: [],
-    coursera: coursera,
-    formulas: formulas,
-  });
+    const INACTIVE_STATUSES = { DUPLIKAT: true, DEAKTIVIERT: true, UNBRAUCHBAR: true };
+
+    // 3. Video-Fragen (Blatt 02)
+    readTable_(ss, SHEET_VIDEO).forEach(r => {
+      const id = String(r.ID || '').trim();
+      if (!id) return;
+      const rowStatus = String(r.Status || 'AKTIV').trim().toUpperCase();
+      if (INACTIVE_STATUSES[rowStatus]) return;
+      const asrRaw = String(r.ASR_Korrekturen || '').trim();
+      const prog = progressMap[id] || defaultProgress(r.Lernstatus, r.Fehlerzaehler, r.Notizen, r.Kategorie);
+      questions.push({
+        id: id,
+        status: rowStatus || 'AKTIV',
+        source_type: 'video',
+        video_title: String(r.Video_Titel || ''),
+        question_nr: Number(r.Frage_Nr || 0),
+        herkunft_typ: 'YouTube-Video',
+        quelle_url: String(r.Video_URL || ''),
+        capm_domain: String(r.CAPM_Domaene || ''),
+        subtopic: String(r.Unterthema || ''),
+        question_en: String(r.Frage_EN || ''),
+        option_a: String(r.Option_A || ''),
+        option_b: String(r.Option_B || ''),
+        option_c: String(r.Option_C || ''),
+        option_d: String(r.Option_D || ''),
+        default_answer: String(r.Video_Antwort || '').trim(),
+        faktencheck_status: String(r.Faktencheck_Status || 'OK'),
+        faktencheck_korrektur: String(r.Faktencheck_Korrektur || ''),
+        faktencheck_begruendung: String(r.Faktencheck_Begruendung || ''),
+        explanation_en: String(r.Erklaerung_EN || ''),
+        question_de: String(r.frage_de || ''),
+        option_a_de: String(r.option_a_de || ''),
+        option_b_de: String(r.option_b_de || ''),
+        option_c_de: String(r.option_c_de || ''),
+        option_d_de: String(r.option_d_de || ''),
+        explanation_de: String(r.erklaerung_de || ''),
+        kernregel_de: String(r.Kernregel_DE || ''),
+        asr_korrekturen: asrRaw ? asrRaw.split(';').map(s => s.trim()).filter(Boolean) : [],
+        pmi_research: researchMap[id] || null,
+        progress: prog,
+      });
+    });
+
+    // 4. Online- & Zusatzfragen (Blatt 03)
+    readTable_(ss, SHEET_ONLINE).forEach(r => {
+      const id = String(r.ID || '').trim();
+      if (!id) return;
+      const rowStatus = String(r.Status || 'AKTIV').trim().toUpperCase();
+      if (INACTIVE_STATUSES[rowStatus]) return;
+      const prog = progressMap[id] || defaultProgress(r.Lernstatus, r.Fehlerzaehler, r.Notizen, r.Kategorie);
+      questions.push({
+        id: id,
+        status: rowStatus || 'AKTIV',
+        source_type: 'online',
+        video_title: String(r.Herkunft_Typ || 'Online-Quelle'),
+        question_nr: null,
+        herkunft_typ: String(r.Herkunft_Typ || 'Online-Quelle'),
+        quelle_url: String(r.Quelle_URL || ''),
+        capm_domain: String(r.CAPM_Domaene || ''),
+        subtopic: String(r.Unterthema || ''),
+        question_en: String(r.Frage_EN || ''),
+        option_a: String(r.Option_A || ''),
+        option_b: String(r.Option_B || ''),
+        option_c: String(r.Option_C || ''),
+        option_d: String(r.Option_D || ''),
+        default_answer: String(r.Richtige_Antwort || '').trim(),
+        faktencheck_status: String(r.Faktencheck_Status || 'OK'),
+        faktencheck_korrektur: String(r.Faktencheck_Korrektur || ''),
+        faktencheck_begruendung: String(r.Faktencheck_Begruendung || ''),
+        explanation_en: String(r.Erklaerung_EN || ''),
+        question_de: String(r.frage_de || ''),
+        option_a_de: String(r.option_a_de || ''),
+        option_b_de: String(r.option_b_de || ''),
+        option_c_de: String(r.option_c_de || ''),
+        option_d_de: String(r.option_d_de || ''),
+        explanation_de: String(r.erklaerung_de || ''),
+        kernregel_de: String(r.Kernregel_DE || ''),
+        asr_korrekturen: [],
+        pmi_research: null,
+        progress: prog,
+      });
+    });
+
+    // 5. Coursera-Mapping (Blatt 04)
+    const coursera = readTable_(ss, SHEET_COURSERA).map(r => ({
+      quelldatei: String(r.Quelldatei || ''),
+      capm_domaene: String(r.CAPM_Domaene || ''),
+      relevanz: String(r.Relevanz || ''),
+      kernaussage_fuer_capm: String(r.Kernaussage_fuer_CAPM || ''),
+      pmi_vs_google_hinweis: String(r.PMI_vs_Google_Hinweis || ''),
+    }));
+
+    // 6. Formeln & Spickzettel (Blatt 05)
+    const formulas = readTable_(ss, SHEET_FORMULAS).map(r => ({
+      typ: String(r.Typ || 'Formel'),
+      domain: String(r.Domain || 'Alle'),
+      kategorie: String(r.Kategorie || ''),
+      kennzahl: String(r['Kennzahl / Begriff'] || ''),
+      formel: String(r['Formel / Definition'] || r.Formel || ''),
+      interpretation: String(r['Interpretation / Prüfungsregel'] || ''),
+      beispiel: String(r.Kurzbeispiel || ''),
+    }));
+
+    return jsonResponse_({
+      ok: true,
+      mode: 'google-sheets',
+      synced_at: new Date().toISOString(),
+      questions: questions,
+      videos: [],
+      coursera: coursera,
+      formulas: formulas,
+    });
 }
 
+// Fallback GET (empfohlen: POST { action: "read", token })
 function doGet(e) {
   try {
     const token = (e && e.parameter && e.parameter.token) || '';
@@ -240,6 +281,11 @@ function doGet(e) {
   }
 }
 
+/**
+ * POST (Content-Type: text/plain mit JSON-Body, CORS-preflight-frei)
+ * Body: { token: "...", updates: [ { id: "VID-001", lernstatus: "Sicher", ... } ] }
+ *       oder einzelnes Update { token: "...", id: "VID-001", ... }
+ */
 function doPost(e) {
   const lock = LockService.getScriptLock();
   try {
@@ -262,15 +308,19 @@ function doPost(e) {
     const ss = SpreadsheetApp.getActiveSpreadsheet();
     const progSheet = ss.getSheetByName(SHEET_PROGRESS) || ss.insertSheet(SHEET_PROGRESS);
 
+    // Sicherstellen, dass Kopfzeile in 06_App_Progress existiert (inkl. Kategorie)
     const progHeaders = [
       'ID', 'lernstatus', 'fehlerzaehler', 'attempts', 'correct_count',
       'last_answer', 'user_flagged', 'user_override_answer',
-      'user_override_resolved', 'user_note', 'updated_at'
+      'user_override_resolved', 'user_note', 'updated_at', 'Kategorie'
     ];
     if (progSheet.getLastRow() === 0) {
       progSheet.appendRow(progHeaders);
+    } else if (progSheet.getLastColumn() < progHeaders.length) {
+      progSheet.getRange(1, 1, 1, progHeaders.length).setValues([progHeaders]);
     }
 
+    // Bestehende Zeilen-Indizes in 06_App_Progress indexieren
     const progValues = progSheet.getDataRange().getValues();
     const progRowIndex = {};
     for (let i = 1; i < progValues.length; i++) {
@@ -278,10 +328,13 @@ function doPost(e) {
       if (id) progRowIndex[id] = i + 1;
     }
 
+    // Zeilen-Indizes & Kategorie-Spalten in 02_Video_Fragen und 03_Online_und_Zusatzfragen indexieren
     const vidSheet = ss.getSheetByName(SHEET_VIDEO);
     const onlSheet = ss.getSheetByName(SHEET_ONLINE);
     const vidRowIndex = buildIdIndex_(vidSheet);
     const onlRowIndex = buildIdIndex_(onlSheet);
+    const vidKatCol = vidSheet ? findOrCreateCol_(vidSheet, 'Kategorie') : -1;
+    const onlKatCol = onlSheet ? findOrCreateCol_(onlSheet, 'Kategorie') : -1;
 
     const nowIso = new Date().toISOString();
     let updatedCount = 0;
@@ -292,10 +345,13 @@ function doPost(e) {
 
       const existingRow = progRowIndex[id];
       const prev = existingRow ? progSheet.getRange(existingRow, 1, 1, progHeaders.length).getValues()[0] : null;
+      const nextStatus = item.lernstatus !== undefined ? item.lernstatus : (prev ? prev[1] : 'Offen');
+      const rawKat = item.kategorie !== undefined ? item.kategorie : (item.Kategorie !== undefined ? item.Kategorie : (prev ? prev[11] : undefined));
+      const nextKat = normalizeKategorie_(rawKat, nextStatus);
 
       const merged = [
         id,
-        item.lernstatus !== undefined ? item.lernstatus : (prev ? prev[1] : 'Offen'),
+        nextStatus,
         item.fehlerzaehler !== undefined ? Number(item.fehlerzaehler) : (prev ? Number(prev[2] || 0) : 0),
         item.attempts !== undefined ? Number(item.attempts) : (prev ? Number(prev[3] || 0) : 0),
         item.correct_count !== undefined ? Number(item.correct_count) : (prev ? Number(prev[4] || 0) : 0),
@@ -305,6 +361,7 @@ function doPost(e) {
         item.user_override_resolved !== undefined ? Boolean(item.user_override_resolved) : (prev ? toBool_(prev[8]) : false),
         item.user_note !== undefined ? item.user_note : (prev ? prev[9] : ''),
         item.updated_at || nowIso,
+        nextKat,
       ];
 
       if (existingRow) {
@@ -314,6 +371,7 @@ function doPost(e) {
         progRowIndex[id] = progSheet.getLastRow();
       }
 
+      // Live-Spiegelung in 02_Video_Fragen (Spalten R=18, S=19, T=20 + Kategorie) bzw. 03_Online (P=16, Q=17, R=18 + Kategorie)
       const noteParts = [];
       if (merged[7]) noteParts.push('[Eigene Antwort: ' + merged[7] + ']');
       if (merged[6]) noteParts.push('[Vom Nutzer markiert]');
@@ -322,8 +380,10 @@ function doPost(e) {
 
       if (vidSheet && vidRowIndex[id]) {
         vidSheet.getRange(vidRowIndex[id], 18, 1, 3).setValues([[merged[1], merged[2], mirrorNote]]);
+        if (vidKatCol > 0) vidSheet.getRange(vidRowIndex[id], vidKatCol).setValue(nextKat);
       } else if (onlSheet && onlRowIndex[id]) {
         onlSheet.getRange(onlRowIndex[id], 16, 1, 3).setValues([[merged[1], merged[2], mirrorNote]]);
+        if (onlKatCol > 0) onlSheet.getRange(onlRowIndex[id], onlKatCol).setValue(nextKat);
       }
       updatedCount++;
     });

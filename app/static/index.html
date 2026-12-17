@@ -85,11 +85,20 @@
           </select>
         </div>
         <div class="filter-group">
+          <label for="filterCategory">Kategorie</label>
+          <select id="filterCategory">
+            <option value="ALL">Alle Kategorien</option>
+            <option value="1">Kat 1 (Neu / Fehler)</option>
+            <option value="2">Kat 2 (1× richtig)</option>
+            <option value="3">Kat 3 (2×+ richtig)</option>
+          </select>
+        </div>
+        <div class="filter-group">
           <label for="filterMode">Lernmodus</label>
           <select id="filterMode">
-            <option value="ADAPTIVE">Adaptiv (Gewichtet)</option>
+            <option value="ADAPTIVE">Adaptiv (70/22/8 %)</option>
             <option value="RANDOM">Zufällig alle</option>
-            <option value="NEW_ERRORS">Nur Neu / Fehler</option>
+            <option value="NEW_ERRORS">Nur Kat 1 (Neu / Fehler)</option>
           </select>
         </div>
         <div class="filter-group">
@@ -192,6 +201,11 @@
     <!-- TAB 4: DASHBOARD & SPICKZETTEL -->
     <section id="tab-cheatsheet" class="tab-panel">
       <div class="stats-grid" id="dashboardStats"></div>
+
+      <div class="card">
+        <h3>3-Kategorien-Lernverteilung (aktive Fragen)</h3>
+        <div id="categoryDistribution"></div>
+      </div>
 
       <div class="card">
         <h3>Domänen-Readiness (Soll vs. Dein Lernstand)</h3>

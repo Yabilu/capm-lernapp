@@ -1,4 +1,4 @@
-const CACHE_NAME = "capm-lernapp-shell-v6";
+const CACHE_NAME = "capm-lernapp-shell-v8";
 const SHELL_ASSETS = [
   "./",
   "./index.html",
@@ -31,6 +31,7 @@ self.addEventListener("fetch", (event) => {
   }
   if (event.request.method !== "GET") return;
 
+  // Network-first with offline cache fallback so updates take effect immediately on reload
   event.respondWith(
     fetch(event.request)
       .then((res) => {

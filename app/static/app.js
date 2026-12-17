@@ -293,7 +293,7 @@ async function syncFromGoogleSheets(silent = false) {
     }
     if (!data.ok) throw new Error(data.error || "Konnte Google Sheet nicht laden");
 
-    STATE.questions = data.questions || [];
+    STATE.questions = (data.questions || []).filter(isActiveQuestion).map(normalizeQuestion);
     STATE.coursera = data.coursera || [];
     STATE.formulas = data.formulas || [];
     mergePendingQueueIntoState();
@@ -347,6 +347,37 @@ async function saveProgress(q, patch) {
   }
 }
 
+const INACTIVE_QUESTION_STATUSES = new Set(["DUPLIKAT", "DEAKTIVIERT", "UNBRAUCHBAR"]);
+function isActiveQuestion(q) {
+  const st = String((q && q.status) || "AKTIV").trim().toUpperCase();
+  return !INACTIVE_QUESTION_STATUSES.has(st);
+}
+
+function getQuestionKategorie(q) {
+  const raw = Number(q?.progress?.kategorie);
+  if (raw === 1 || raw === 2 || raw === 3) return raw;
+  return q?.progress?.lernstatus === "Sicher" ? 2 : 1;
+}
+
+function normalizeQuestion(q) {
+  if (!q.progress) q.progress = {};
+  q.progress.kategorie = getQuestionKategorie(q);
+  return q;
+}
+
+function isUnsureBlocked(q) {
+  return Boolean(q?.progress?.user_flagged || q?.progress?.lernstatus === "Unsicher");
+}
+
+function computeNextKategorie(currentKat, isRight, unsureBlocked) {
+  const cur = currentKat === 1 || currentKat === 2 || currentKat === 3 ? currentKat : 1;
+  if (isRight) {
+    if (unsureBlocked) return cur;
+    return Math.min(3, cur + 1);
+  }
+  return Math.max(1, cur - 1);
+}
+
 function updateReviewBadge() {
   const unresolved = STATE.questions.filter(
     (q) => isDisputed(q) && !q.progress.user_override_resolved
@@ -376,7 +407,7 @@ async function init() {
       if (res.ok) {
         const data = await res.json();
         STATE.mode = "local";
-        STATE.questions = data.questions || [];
+        STATE.questions = (data.questions || []).filter(isActiveQuestion).map(normalizeQuestion);
         STATE.videos = data.videos || [];
         STATE.coursera = data.coursera || [];
         STATE.formulas = data.formulas || [];
@@ -397,7 +428,7 @@ async function init() {
   STATE.mode = "sheets";
   const cached = loadBootstrapCache();
   if (cached && Array.isArray(cached.questions) && cached.questions.length) {
-    STATE.questions = cached.questions;
+    STATE.questions = cached.questions.filter(isActiveQuestion).map(normalizeQuestion);
     STATE.coursera = cached.coursera || [];
     STATE.formulas = cached.formulas || [];
     mergePendingQueueIntoState();
@@ -560,7 +591,7 @@ function bindEvents() {
   window.addEventListener("offline", updateSyncPill);
 
   // Quiz filters
-  ["#filterDomain", "#filterSource", "#filterStatus", "#filterMode"].forEach((id) => {
+  ["#filterDomain", "#filterSource", "#filterStatus", "#filterCategory", "#filterMode"].forEach((id) => {
     $(id)?.addEventListener("change", () => applyQuizFilters());
   });
   $("#filterSearch").addEventListener("input", () => applyQuizFilters());
@@ -679,6 +710,19 @@ function partitionByRecent(arr, recentSet) {
   return [...shuffleArray(fresh), ...shuffleArray(recent)];
 }
 
+function orderCategoryBucket(arr, recentSet) {
+  if (arr.length <= 1) return [...arr];
+  // Never-seen (empty updated_at) first, then oldest updated_at first, shuffled within halves + anti-repeat
+  const sorted = [...arr].sort((a, b) =>
+    String(a.progress?.updated_at || "").localeCompare(String(b.progress?.updated_at || ""))
+  );
+  const mid = Math.max(1, Math.ceil(sorted.length / 2));
+  return [
+    ...partitionByRecent(sorted.slice(0, mid), recentSet),
+    ...partitionByRecent(sorted.slice(mid), recentSet),
+  ];
+}
+
 function buildAdaptiveOrder(list, mode) {
   list.forEach((q) => { delete q._displayOrder; });
   const recentList = loadRecentSeen();
@@ -688,60 +732,34 @@ function buildAdaptiveOrder(list, mode) {
     return partitionByRecent(list, recentSet);
   }
 
-  const unseen = [];
-  const wrong = [];
-  const safe = [];
+  const kat1 = [];
+  const kat2 = [];
+  const kat3 = [];
   list.forEach((q) => {
-    const st = q.progress.lernstatus || "Offen";
-    const errs = q.progress.fehlerzaehler || 0;
-    const att = q.progress.attempts || 0;
-    if (st === "Falsch" || st === "Unsicher" || (st !== "Sicher" && errs > 0)) {
-      wrong.push(q);
-    } else if (st === "Offen" && att === 0) {
-      unseen.push(q);
-    } else if (st === "Offen") {
-      unseen.push(q);
-    } else {
-      safe.push(q);
-    }
+    const k = getQuestionKategorie(q);
+    if (k === 1) kat1.push(q);
+    else if (k === 2) kat2.push(q);
+    else kat3.push(q);
   });
 
   if (mode === "NEW_ERRORS") {
-    const combined = [
-      ...partitionByRecent(unseen, recentSet),
-      ...partitionByRecent(wrong, recentSet),
-    ];
-    return combined.length ? combined : partitionByRecent(list, recentSet);
+    return orderCategoryBucket(kat1, recentSet);
   }
 
-  // ADAPTIVE: Prioritize unseen questions (~70%) so learner progresses steadily through all 840 questions,
-  // mix in wrong/unsure (~22%, capped when pool is tiny so 1-2 errors don't repeat on every reload),
-  // and sprinkle already-correct questions rarely (~8%, oldest half shuffled first).
-  const unseenPool = partitionByRecent(unseen, recentSet);
-  const wrongPool = partitionByRecent(wrong, recentSet);
-
-  const sortedSafe = [...safe].sort((a, b) =>
-    String(a.progress.updated_at || "").localeCompare(String(b.progress.updated_at || ""))
-  );
-  const mid = Math.max(1, Math.ceil(sortedSafe.length / 2));
-  const safePool = [
-    ...partitionByRecent(sortedSafe.slice(0, mid), recentSet),
-    ...partitionByRecent(sortedSafe.slice(mid), recentSet),
-  ];
-
-  const hasUnseen = unseenPool.length > 0;
-  const wUnseen = 0.70;
-  const wWrong = hasUnseen ? Math.min(0.22, Math.max(0.05, wrongPool.length * 0.05)) : 0.75;
-  const wSafe = hasUnseen ? Math.min(0.08, Math.max(0.02, safePool.length * 0.015)) : 0.25;
+  // ADAPTIVE: 70 % Kat 1 / 22 % Kat 2 / 8 % Kat 3
+  // Empty buckets are skipped so remaining non-empty buckets absorb weight proportionally.
+  const pool1 = orderCategoryBucket(kat1, recentSet);
+  const pool2 = orderCategoryBucket(kat2, recentSet);
+  const pool3 = orderCategoryBucket(kat3, recentSet);
 
   const result = [];
   const weights = [
-    { pool: unseenPool, w: wUnseen },
-    { pool: wrongPool, w: wWrong },
-    { pool: safePool, w: wSafe },
+    { pool: pool1, w: 0.70 },
+    { pool: pool2, w: 0.22 },
+    { pool: pool3, w: 0.08 },
   ];
 
-  while (unseenPool.length || wrongPool.length || safePool.length) {
+  while (pool1.length || pool2.length || pool3.length) {
     const active = weights.filter((b) => b.pool.length > 0);
     const totalW = active.reduce((s, b) => s + b.w, 0);
     let r = Math.random() * totalW;
@@ -762,12 +780,14 @@ function applyQuizFilters(preserveFirstId = null) {
   const dom = $("#filterDomain").value;
   const src = $("#filterSource").value;
   const st = $("#filterStatus").value;
+  const cat = $("#filterCategory") ? $("#filterCategory").value : "ALL";
   const mode = $("#filterMode") ? $("#filterMode").value : "ADAPTIVE";
   const query = $("#filterSearch").value.trim().toLowerCase();
 
   const matching = STATE.questions.filter((q) => {
     if (dom !== "ALL" && q.capm_domain !== dom) return false;
     if (src !== "ALL" && q.source_type !== src) return false;
+    if (cat !== "ALL" && String(getQuestionKategorie(q)) !== cat) return false;
     if (st === "OPEN" && q.progress.lernstatus !== "Offen") return false;
     if (st === "WRONG_UNSURE" && !["Falsch", "Unsicher"].includes(q.progress.lernstatus)) return false;
     if (st === "SAFE" && q.progress.lernstatus !== "Sicher") return false;
@@ -826,12 +846,22 @@ function buildQuizFeedbackHtml(q) {
   const visualLetter = ["A", "B", "C", "D"][visualIdx] || effective;
   const effectiveText = getOptionText(q, effective);
 
+  const katInfo = q._lastKatTransition;
+  const katNoteHtml = katInfo
+    ? katInfo.blocked
+      ? `<div style="margin-top:6px;font-size:0.86rem">🔒 <b>Aufstieg gesperrt:</b> Frage bleibt in <b>Kat ${katInfo.nextKat}</b>, solange sie als <i>Unsicher/Markiert</i> gekennzeichnet ist.</div>`
+      : katInfo.prevKat !== katInfo.nextKat
+      ? `<div style="margin-top:6px;font-size:0.86rem">📊 Kategorie: <b>Kat ${katInfo.prevKat} → Kat ${katInfo.nextKat}</b></div>`
+      : `<div style="margin-top:6px;font-size:0.86rem">📊 Kategorie bleibt <b>Kat ${katInfo.nextKat}</b></div>`
+    : "";
+
   return `
       <div class="feedback-box">
         <div class="alert-banner ${isRight ? "alert-info" : "alert-danger"}">
           <strong>${isRight ? "✅ Richtig!" : "❌ Leider falsch."}</strong>
           Richtige Antwort: <b>${esc(visualLetter)}</b> (${esc(effectiveText)})
           ${q.progress.user_override_answer ? ` · deine eigene Festlegung (Standard: ${esc(q.default_answer)})` : ""}
+          ${katNoteHtml}
         </div>
 
         <div class="kernregel">💡 Kernregel (DE): ${esc(q.kernregel_de)}</div>
@@ -936,11 +966,22 @@ async function handleQuizAnswer(canonicalLetter) {
   const newAttempts = (q.progress.attempts || 0) + 1;
   const newCorrect = (q.progress.correct_count || 0) + (isRight ? 1 : 0);
   const newErrors = (q.progress.fehlerzaehler || 0) + (isRight ? 0 : 1);
+  const prevKat = getQuestionKategorie(q);
+  const unsureBlocked = isUnsureBlocked(q);
+  const nextKat = computeNextKategorie(prevKat, isRight, unsureBlocked);
   const autoStatus = isRight
-    ? q.progress.lernstatus === "Falsch"
-      ? "Unsicher"
+    ? unsureBlocked
+      ? q.progress.lernstatus === "Unsicher"
+        ? "Unsicher"
+        : "Sicher"
       : "Sicher"
     : "Falsch";
+  q._lastKatTransition = {
+    prevKat,
+    nextKat,
+    isRight,
+    blocked: isRight && unsureBlocked && prevKat < 3,
+  };
 
   // Selective DOM update: keep scroll position intact (no full #quizCard re-render)
   const card = $("#quizCard");
@@ -951,6 +992,11 @@ async function handleQuizAnswer(canonicalLetter) {
     else if (c === canonicalLetter && c !== effective) btn.classList.add("wrong");
   });
 
+  const katPill = $("#quizKatPill");
+  if (katPill) {
+    katPill.textContent = `Kat ${nextKat}${unsureBlocked ? " 🔒" : ""}`;
+    katPill.className = `pill pill-kat${nextKat}`;
+  }
   const statusPill = $("#quizStatusPill");
   if (statusPill) {
     statusPill.textContent = `Status: ${autoStatus}`;
@@ -974,6 +1020,7 @@ async function handleQuizAnswer(canonicalLetter) {
     fehlerzaehler: newErrors,
     last_answer: canonicalLetter,
     lernstatus: autoStatus,
+    kategorie: nextKat,
   });
 }
 
@@ -1067,10 +1114,23 @@ function renderQuizCard() {
 
   const feedbackHtml = buildQuizFeedbackHtml(q);
 
+  const curKat = getQuestionKategorie(q);
+  const unsureLocked = isUnsureBlocked(q);
+  const katBadge = `<span class="pill pill-kat${curKat}" id="quizKatPill" title="${
+    unsureLocked
+      ? "Aufstieg gesperrt, solange Frage als Unsicher/Markiert gilt"
+      : curKat === 1
+      ? "Kat 1: Neu / Fehler (höchste Häufigkeit)"
+      : curKat === 2
+      ? "Kat 2: 1× richtig (mittlere Häufigkeit)"
+      : "Kat 3: 2×+ richtig (niedrigste Häufigkeit)"
+  }">Kat ${curKat}${unsureLocked ? " 🔒" : ""}</span>`;
+
   card.innerHTML = `
     <div class="q-meta">
       <div class="q-badges">
         <span class="pill pill-sub">${esc(q.id)}</span>
+        ${katBadge}
         <span class="pill pill-domain">${esc(q.capm_domain)}</span>
         <span class="pill pill-sub">${esc(q.subtopic)}</span>
         ${fcBadge}
@@ -1470,10 +1530,15 @@ function finishExam() {
     byDomain[domain] = { right: 0, total: 0 };
   });
 
+  const nowIso = new Date().toISOString();
+  const queue = STATE.mode === "sheets" ? loadOfflineQueue() : null;
+  let syncedExamAnswers = 0;
+
   ex.questions.forEach((q) => {
     const eff = getEffectiveAnswer(q);
-    const chosen = ex.answers[q.id] || "(keine Antwort)";
-    const ok = chosen === eff;
+    const rawChosen = ex.answers[q.id];
+    const chosen = rawChosen || "(keine Antwort)";
+    const ok = rawChosen === eff;
     byDomain[q.capm_domain].total++;
     if (ok) {
       totalRight++;
@@ -1481,7 +1546,44 @@ function finishExam() {
     } else {
       wrongList.push({ q, chosen, eff });
     }
+
+    // Update 3-category progress for every answered exam question
+    if (rawChosen) {
+      const prevKat = getQuestionKategorie(q);
+      const unsureBlocked = isUnsureBlocked(q);
+      const nextKat = computeNextKategorie(prevKat, ok, unsureBlocked);
+      const autoStatus = ok
+        ? unsureBlocked
+          ? q.progress.lernstatus === "Unsicher"
+            ? "Unsicher"
+            : "Sicher"
+          : "Sicher"
+        : "Falsch";
+      Object.assign(q.progress, {
+        attempts: (q.progress.attempts || 0) + 1,
+        correct_count: (q.progress.correct_count || 0) + (ok ? 1 : 0),
+        fehlerzaehler: (q.progress.fehlerzaehler || 0) + (ok ? 0 : 1),
+        last_answer: rawChosen,
+        lernstatus: autoStatus,
+        kategorie: nextKat,
+        updated_at: nowIso,
+      });
+      if (queue) {
+        queue[q.id] = { ...(queue[q.id] || {}), ...q.progress };
+      }
+      syncedExamAnswers++;
+    }
   });
+
+  if (syncedExamAnswers > 0 && STATE.mode === "sheets") {
+    saveOfflineQueue(queue);
+    saveBootstrapCache();
+    updateReviewBadge();
+    renderDashboardTab();
+    if (navigator.onLine) {
+      flushOfflineQueue(true);
+    }
+  }
 
   const pct = Math.round((totalRight / ex.questions.length) * 100);
   const verdict = pct >= 80 ? "Above Target (Bestanden!)" : pct >= 70 ? "Target (Bestanden)" : "Noch trainieren (< 70 %)";
@@ -1541,11 +1643,13 @@ function finishExam() {
 function renderDashboardTab() {
   const qs = STATE.questions;
   const counts = { Sicher: 0, Unsicher: 0, Falsch: 0, Offen: 0 };
+  const katCounts = { 1: 0, 2: 0, 3: 0 };
   let resolvedDisputed = 0;
   let totalDisputed = 0;
 
   qs.forEach((q) => {
     counts[q.progress.lernstatus] = (counts[q.progress.lernstatus] || 0) + 1;
+    katCounts[getQuestionKategorie(q)]++;
     if (isDisputed(q)) {
       totalDisputed++;
       if (q.progress.user_override_resolved) resolvedDisputed++;
@@ -1553,13 +1657,45 @@ function renderDashboardTab() {
   });
 
   $("#dashboardStats").innerHTML = `
-    <div class="stat-card"><div class="stat-label">Fragen gesamt</div><div class="stat-value">${qs.length}</div></div>
+    <div class="stat-card"><div class="stat-label">Aktive Fragen</div><div class="stat-value">${qs.length}</div></div>
     <div class="stat-card"><div class="stat-label">Sicher</div><div class="stat-value" style="color:var(--success)">${counts.Sicher}</div></div>
     <div class="stat-card"><div class="stat-label">Unsicher</div><div class="stat-value" style="color:var(--warn)">${counts.Unsicher}</div></div>
     <div class="stat-card"><div class="stat-label">Falsch</div><div class="stat-value" style="color:var(--danger)">${counts.Falsch}</div></div>
     <div class="stat-card"><div class="stat-label">Offen</div><div class="stat-value">${counts.Offen}</div></div>
     <div class="stat-card"><div class="stat-label">Strittige entschieden</div><div class="stat-value">${resolvedDisputed} / ${totalDisputed}</div></div>
   `;
+
+  const catEl = $("#categoryDistribution");
+  if (catEl) {
+    const total = qs.length || 1;
+    const p1 = Math.round((katCounts[1] / total) * 100);
+    const p2 = Math.round((katCounts[2] / total) * 100);
+    const p3 = Math.max(0, 100 - p1 - p2);
+    catEl.innerHTML = `
+      <div class="cat-dist-grid">
+        <div class="cat-dist-card">
+          <span class="pill pill-kat1" style="width:fit-content">Kat 1 · Neu / Fehler</span>
+          <div class="cat-count">${katCounts[1]} <span class="muted" style="font-size:0.85rem;font-weight:600">(${p1} %)</span></div>
+          <div class="cat-sub">Adaptiv-Gewicht: 70 %</div>
+        </div>
+        <div class="cat-dist-card">
+          <span class="pill pill-kat2" style="width:fit-content">Kat 2 · 1× richtig</span>
+          <div class="cat-count">${katCounts[2]} <span class="muted" style="font-size:0.85rem;font-weight:600">(${p2} %)</span></div>
+          <div class="cat-sub">Adaptiv-Gewicht: 22 %</div>
+        </div>
+        <div class="cat-dist-card">
+          <span class="pill pill-kat3" style="width:fit-content">Kat 3 · 2×+ richtig</span>
+          <div class="cat-count">${katCounts[3]} <span class="muted" style="font-size:0.85rem;font-weight:600">(${p3} %)</span></div>
+          <div class="cat-sub">Adaptiv-Gewicht: 8 %</div>
+        </div>
+      </div>
+      <div class="cat-stacked-bar" aria-label="Kategorienverteilung">
+        <div class="cat-seg-1" style="width:${(katCounts[1] / total) * 100}%" title="Kat 1: ${katCounts[1]}"></div>
+        <div class="cat-seg-2" style="width:${(katCounts[2] / total) * 100}%" title="Kat 2: ${katCounts[2]}"></div>
+        <div class="cat-seg-3" style="width:${(katCounts[3] / total) * 100}%" title="Kat 3: ${katCounts[3]}"></div>
+      </div>
+    `;
+  }
 
   $("#domainReadiness").innerHTML = ECO_WEIGHTS.map(({ domain, weight }) => {
     const inDom = qs.filter((q) => q.capm_domain === domain);
